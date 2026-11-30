@@ -1,4 +1,3 @@
-
 {
   "websites": [
     {
@@ -48,7 +47,17 @@
     "timeout": 90000,
     "waitUntil": "domcontentloaded",
     "sameDomainOnly": true,
-    "maxPages": 10,
+    "interactions": {
+      "enabled": true,
+      "excludeSites": ["admin"],
+      "maxPerPage": 25,
+      "tabs": true,
+      "accordions": false,
+      "detectTabLikeGroups": true,
+      "modals": true,
+      "settleMs": 700
+    },
+    "maxPages": 0,
     "ignoredQueryParameters": [
       "utm_source",
       "utm_medium",
@@ -60,7 +69,10 @@
   "output": {
     "folder": "output",
     "saveIndividualJson": true,
-    "saveScreenshots": true
+    "saveScreenshots": true,
+    "formScreenshots": {
+      "enabled": true,
+      "excludeSites": ["admin"]
+    }
   }
 }
-

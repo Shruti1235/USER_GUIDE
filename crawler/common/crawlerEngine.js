@@ -1,4 +1,3 @@
-
 const path = require("path");
 
 const {
@@ -12,9 +11,12 @@ const {
 const { extractPageData } = require("./dataExtractor");
 const {
     waitForPageReady,
-    saveScreenshot
+    saveScreenshot,
+    captureFormScreenshots,
+    shouldCaptureFormScreenshots
 } = require("./screenshot");
 const { savePageOutput } = require("./outputManager");
+const { crawlInteractiveStates } = require("./interactionCrawler");
 const {
     ADMIN_CHROME_SELECTORS,
     closeAdminProductMenuIfOpen
@@ -126,6 +128,23 @@ async function crawlDataDetailSidebarStates({
                     element.closest("form") &&
                         tagName === "input" &&
                         element.type === "submit"
+                ) {
+                    return null;
+                }
+
+                // Never click FAQ/accordion items, filter options or checkboxes.
+                if (
+                    element.closest(
+                        "[class*='filter' i], [id*='filter' i], " +
+                        "[class*='faq' i], [id*='faq' i], .accordion"
+                    ) ||
+                    element.matches(
+                        "input[type='checkbox'], input[type='radio'], " +
+                        "[role='checkbox'], [role='switch'], [aria-checked]"
+                    ) ||
+                    element.querySelector(
+                        "input[type='checkbox'], input[type='radio']"
+                    )
                 ) {
                     return null;
                 }
@@ -262,7 +281,11 @@ async function crawlDataDetailSidebarStates({
             pageData
         });
         if (outputConfig.saveScreenshots) {
-            await saveScreenshot(page, outputPaths.screenshotPath);
+            await saveScreenshot(
+                page,
+                outputPaths.screenshotPath,
+                { resetScrollToTop: true }
+            );
         }
 
         pageCount++;
@@ -396,6 +419,12 @@ async function crawlWebsite({
 
     let pageCount = 0;
 
+    // Controls in header/nav/sidebar are captured once per site, not on every page.
+    const seenInteractionControls = new Set();
+
+    // Forms already screenshotted (or already visible) per page path.
+    const seenFormShots = new Set();
+
     const maxPages = crawlerConfig.maxPages;
 
     // Continue while there are URLs left to crawl.
@@ -485,7 +514,7 @@ async function crawlWebsite({
                 page,
                 site.id === "admin"
                     ? { excludeSelectors: ADMIN_CHROME_SELECTORS }
-                    : {}
+                    : { excludeSelectors: ["footer", "[role='contentinfo']"] }
             );
 
             // Save JSON and prepare the screenshot path.
@@ -504,6 +533,18 @@ async function crawlWebsite({
                     page,
                     outputPaths.screenshotPath
                 );
+
+                // Extra screenshots only for forms that sit below the fold.
+                if (shouldCaptureFormScreenshots(outputConfig, site)) {
+                    await captureFormScreenshots(
+                        page,
+                        outputPaths.screenshotPath,
+                        {
+                            seen: seenFormShots,
+                            keyPrefix: new URL(finalUrl).pathname
+                        }
+                    );
+                }
             }
 
             pageCount++;
@@ -545,8 +586,29 @@ async function crawlWebsite({
                 maxPages
             });
 
+            // Tabs, accordions and modals for every site except those in
+            // crawler.interactions.excludeSites (admin has its own custom logic).
+            let interactionLinks = [];
+            {
+                const interactions = await crawlInteractiveStates({
+                    page,
+                    site,
+                    crawlerConfig,
+                    outputConfig,
+                    outputRoot,
+                    pageUrl: finalUrl,
+                    pageCount,
+                    maxPages,
+                    seenGlobal: seenInteractionControls,
+                    seenForms: seenFormShots,
+                    basePageText: pageData.pageText
+                });
+                pageCount = interactions.pageCount;
+                interactionLinks = interactions.links;
+            }
+
             // Find links for the next crawling cycle.
-            const links = pageData.links || [];
+            const links = [...(pageData.links || []), ...interactionLinks];
 
             for (const link of links) {
                 if (site.id === "admin") {

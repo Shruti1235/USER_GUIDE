@@ -587,6 +587,24 @@ async function clickPlusAndWait(page, timeout) {
     }, { url: previousUrl, fieldCount: previousFieldCount }, { timeout });
 
     await waitForPageReady(page);
+    await page.waitForLoadState("networkidle", { timeout });
+    await page.waitForFunction(() => {
+        const loadingIndicators = document.querySelectorAll(
+            "[aria-busy='true'], [role='progressbar'], " +
+            "[class*='spinner' i], [class*='loading' i], " +
+            "[class*='loader' i], .fa-spin"
+        );
+
+        return !Array.from(loadingIndicators).some(element => {
+            const style = window.getComputedStyle(element);
+            return (
+                style.display !== "none" &&
+                style.visibility !== "hidden" &&
+                Number.parseFloat(style.opacity) !== 0 &&
+                element.getClientRects().length > 0
+            );
+        });
+    }, undefined, { timeout });
 }
 
 async function selectAvailableIndustry(page, timeout) {

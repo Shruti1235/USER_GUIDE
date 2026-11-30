@@ -1,4 +1,3 @@
-
 const { acceptCookieConsent } = require("./cookieConsent");
 
 async function extractPageData(page, options = {}) {
@@ -278,6 +277,26 @@ async function extractPageData(page, options = {}) {
             }
         });
 
+        // 14b. FAQ / ACCORDION ITEMS
+        // Read questions and answers straight from the DOM so nothing has to be clicked open.
+        const faqs = [];
+        getVisibleElements("details").forEach(item => {
+            const question = getText(item.querySelector("summary"));
+            const answer = (item.textContent || "").replace(/\s+/g, " ").trim()
+                .replace(question, "").trim();
+            if (question) faqs.push({ question, answer });
+        });
+        getVisibleElements(
+            "[class*='faq' i] [aria-expanded][aria-controls], " +
+            "[id*='faq' i] [aria-expanded][aria-controls], " +
+            ".accordion [aria-expanded][aria-controls]"
+        ).forEach(trigger => {
+            const question = getText(trigger) || trigger.getAttribute("aria-label") || "";
+            const panel = document.getElementById(trigger.getAttribute("aria-controls"));
+            const answer = (panel?.textContent || "").replace(/\s+/g, " ").trim();
+            if (question) faqs.push({ question, answer });
+        });
+
         // 15. PAGE TEXT
         const pageTextRoot = document.body.cloneNode(true);
         for (const selector of excludedSelectors) {
@@ -303,6 +322,7 @@ async function extractPageData(page, options = {}) {
             inputs,
             images,
             tables,
+            faqs,
             accessibility,
             structuredData,
             extractedAt: new Date().toISOString()
