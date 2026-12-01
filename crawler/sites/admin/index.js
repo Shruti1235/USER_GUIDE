@@ -476,49 +476,35 @@ async function crawlDownloadsWorkflow(page, site, crawlerConfig, outputConfig, b
     });
     await page.waitForTimeout(crawlerConfig.waitTime || 500);
     await waitForPageReady(page);
-    const allTabParentUrl = page.url();
-    const allTab = page.getByRole("tab", {
-        name: /^All$/i
+    await page.getByText("Select a client to view results.", {
+        exact: true
+    }).waitFor({
+        state: "hidden",
+        timeout
+    });
+
+    const completedTab = page.getByRole("tab", {
+        name: /^Completed$/i
     }).first();
-    if (await allTab.count()) {
-        await allTab.click();
+    const completedLink = page.getByText("Completed", {
+        exact: true
+    }).last();
+    if (await completedTab.count()) {
+        await completedTab.waitFor({ state: "visible", timeout });
     } else {
-        const allLink = page.getByText("All", { exact: true }).last();
-        if (!await allLink.isVisible().catch(() => false)) {
-            throw new Error("Downloads: Could not find the All tab.");
-        }
-        await allLink.click();
+        await completedLink.waitFor({ state: "visible", timeout });
     }
-    await page.waitForTimeout(crawlerConfig.waitTime || 500);
-    await waitForPageReady(page);
     await saveAdminState(
         page,
         site,
         crawlerConfig,
         outputConfig,
-        "downloads-all",
-        undefined,
-        {
-            interaction: {
-                type: "tab",
-                label: "All",
-                parentUrl: allTabParentUrl,
-                destinationUrl: page.url(),
-                elementType: "tab"
-            }
-        }
+        "downloads-client-results"
     );
 
-    const completedTab = page.getByRole("tab", {
-        name: /^Completed$/i
-    }).first();
     if (await completedTab.count()) {
         await completedTab.click();
     } else {
-        const completedLink = page.getByText("Completed", { exact: true }).last();
-        if (!await completedLink.isVisible().catch(() => false)) {
-            throw new Error("Downloads: Could not find the Completed tab.");
-        }
         await completedLink.click();
     }
     await page.waitForTimeout(crawlerConfig.waitTime || 500);
