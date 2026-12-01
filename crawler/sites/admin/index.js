@@ -207,7 +207,7 @@ async function crawlInvoiceWorkflow(page, site, crawlerConfig, outputConfig, bas
         site,
         crawlerConfig,
         outputConfig,
-        "invoices-upload-invoice"
+        "invoices-and-payment-upload-invoice"
     );
 
     const recipient = page.locator("#recipientName");
@@ -256,7 +256,7 @@ async function crawlInvoiceWorkflow(page, site, crawlerConfig, outputConfig, bas
         site,
         crawlerConfig,
         outputConfig,
-        "invoices-recipient-selected"
+        "invoices-and-payment-recipient-selected"
     );
 
     await clickAdminAction(page, "Continue", timeout, site);
@@ -265,7 +265,7 @@ async function crawlInvoiceWorkflow(page, site, crawlerConfig, outputConfig, bas
         site,
         crawlerConfig,
         outputConfig,
-        "invoices-continue"
+        "invoices-and-payment-continue"
     );
 
     await clickAdminAction(page, "Publish Invoice", timeout, site);
@@ -274,7 +274,7 @@ async function crawlInvoiceWorkflow(page, site, crawlerConfig, outputConfig, bas
         site,
         crawlerConfig,
         outputConfig,
-        "invoices-published"
+        "invoices-and-payment-published"
     );
 }
 
@@ -476,12 +476,37 @@ async function crawlDownloadsWorkflow(page, site, crawlerConfig, outputConfig, b
     });
     await page.waitForTimeout(crawlerConfig.waitTime || 500);
     await waitForPageReady(page);
+    const allTabParentUrl = page.url();
+    const allTab = page.getByRole("tab", {
+        name: /^All$/i
+    }).first();
+    if (await allTab.count()) {
+        await allTab.click();
+    } else {
+        const allLink = page.getByText("All", { exact: true }).last();
+        if (!await allLink.isVisible().catch(() => false)) {
+            throw new Error("Downloads: Could not find the All tab.");
+        }
+        await allLink.click();
+    }
+    await page.waitForTimeout(crawlerConfig.waitTime || 500);
+    await waitForPageReady(page);
     await saveAdminState(
         page,
         site,
         crawlerConfig,
         outputConfig,
-        "downloads-client-selected"
+        "downloads-all",
+        undefined,
+        {
+            interaction: {
+                type: "tab",
+                label: "All",
+                parentUrl: allTabParentUrl,
+                destinationUrl: page.url(),
+                elementType: "tab"
+            }
+        }
     );
 
     const completedTab = page.getByRole("tab", {
@@ -802,7 +827,7 @@ async function crawlAdminWorkflows(page, site, crawlerConfig, outputConfig) {
         "a:has-text('Add New Client')"
     ]);
     await page.waitForTimeout(crawlerConfig.waitTime || 500);
-    await saveAdminState(page, site, crawlerConfig, outputConfig, "add-new-client-step-1");
+    await saveAdminState(page, site, crawlerConfig, outputConfig, "general-information");
 
     const ueiControl = page.locator(
         "input[name*='uei' i], input[id*='uei' i], input[placeholder*='UEI' i]"
@@ -839,7 +864,6 @@ async function crawlAdminWorkflows(page, site, crawlerConfig, outputConfig) {
     if (await legalName.count()) {
         await legalName.fill("BRAVENT LLC");
     }
-    await saveAdminState(page, site, crawlerConfig, outputConfig, "company-details-filled");
     await closeVisibleModal(page);
 
     await page.goto(base + "/customer-content", {
@@ -983,7 +1007,7 @@ async function crawlAdminWorkflows(page, site, crawlerConfig, outputConfig) {
         crawlerConfig,
         outputConfig,
         base + "/contact-us",
-        "user-feedback"
+        "contact-us"
     );
 
     const pendingPopups = [];
