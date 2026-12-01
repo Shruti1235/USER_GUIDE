@@ -19,31 +19,7 @@ function createPageFolder(
 ) {
     const pageSlug = slugify(pageTitle);
     const outputDirectory = path.join(outputRoot, siteId, outputFolder);
-    let uniquePageNumber = pageNumber;
-    const usedNumbers = new Set();
-
-    if (fs.existsSync(outputDirectory)) {
-        for (const entry of fs.readdirSync(outputDirectory, {
-            withFileTypes: true
-        })) {
-            if (!entry.isDirectory()) {
-                continue;
-            }
-            const match = /^(\d+)-/.exec(entry.name);
-            if (match) {
-                usedNumbers.add(Number(match[1]));
-            }
-        }
-    }
-
-    if (usedNumbers.size > 0) {
-        uniquePageNumber = Math.max(
-            uniquePageNumber,
-            Math.max(...usedNumbers) + 1
-        );
-    }
-
-    const folderName = `${String(uniquePageNumber).padStart(3, "0")}-${pageSlug}`;
+    const folderName = `${String(pageNumber).padStart(3, "0")}-${pageSlug}`;
 
     const pageFolder = path.join(
         outputDirectory,

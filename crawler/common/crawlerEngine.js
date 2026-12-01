@@ -126,12 +126,16 @@ async function crawlDataDetailSidebarStates({
                 const title = element.getAttribute("title") || "";
                 const href = element.getAttribute("href");
                 const buttonType = element.getAttribute("type") || "";
+                const isDisabled =
+                    element.matches(":disabled") ||
+                    element.closest("[aria-disabled='true']") !== null;
 
                 if (
                     (tagName === "button" && buttonType.toLowerCase() === "submit") ||
-                    element.closest("form") &&
+                    isDisabled ||
+                    (element.closest("form") &&
                         tagName === "input" &&
-                        element.type === "submit"
+                        element.type === "submit")
                 ) {
                     return null;
                 }
@@ -240,6 +244,14 @@ async function crawlDataDetailSidebarStates({
             .locator(DATA_DETAIL_SIDEBAR_CONTROLS)
             .nth(controlInfo.controlIndex);
         if (!await control.isVisible()) {
+            continue;
+        }
+
+        const isDisabled = await control.evaluate(element =>
+            element.matches(":disabled") ||
+            element.closest("[aria-disabled='true']") !== null
+        );
+        if (isDisabled || !await control.isEnabled()) {
             continue;
         }
 
@@ -365,7 +377,7 @@ async function waitForClientFilterPageReady(page, site, pageUrl) {
             });
 
         return rows.every(hasVisibleControl);
-    }, {
+    }, undefined, {
         timeout: 45000
     });
 
@@ -780,9 +792,9 @@ async function crawlWebsite({
             console.log(`New links in queue: ${queue.length}`);
 
         } catch (error) {
-            console.error(
-                `Error crawling ${currentUrl}:`,
-                error.message
+            throw new Error(
+                `${site.name}: Failed to crawl ${currentUrl}: ` +
+                `${error && error.message ? error.message : String(error)}`
             );
         } finally {
             if (currentDetailEndpoint) {

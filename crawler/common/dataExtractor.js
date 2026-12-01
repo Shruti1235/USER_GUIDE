@@ -46,8 +46,7 @@ async function extractPageData(page, options = {}) {
         const pageInfo = {
             url: window.location.href,
             title: document.title,
-            language: document.documentElement.lang || null,
-            lastModified: document.lastModified
+            language: document.documentElement.lang || null
         };
 
         // 2. SEO INFORMATION
@@ -324,8 +323,7 @@ async function extractPageData(page, options = {}) {
             tables,
             faqs,
             accessibility,
-            structuredData,
-            extractedAt: new Date().toISOString()
+            structuredData
         };
     }, options);
 }

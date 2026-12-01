@@ -12,11 +12,11 @@
   "license": "ISC",
   "type": "commonjs",
   "devDependencies": {
-    "@playwright/test": "^1.65.1"
+    "@playwright/test": "1.65.1"
   },
   "dependencies": {
     "dotenv": "^18.0.10",
-    "playwright": "^1.65.1"
+    "playwright": "1.65.1"
   },
   "repository": {
     "type": "git",

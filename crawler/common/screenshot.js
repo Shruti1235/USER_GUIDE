@@ -6,6 +6,69 @@ function isTimeoutError(error) {
     return error && error.name === "TimeoutError";
 }
 
+const DEFAULT_REDACTION_SELECTORS = [
+    "input[type='password']",
+    "input[type='email']",
+    "input[autocomplete='username'], input[autocomplete='email'], " +
+        "input[autocomplete='current-password'], input[autocomplete='new-password']",
+    "input[name*='email' i], input[id*='email' i], " +
+        "input[placeholder*='email' i], input[aria-label*='email' i]",
+    "input[name*='token' i], input[id*='token' i], " +
+        "input[name*='secret' i], input[id*='secret' i], " +
+        "input[name*='api-key' i], input[id*='api-key' i]",
+    "input[name*='account' i], input[id*='account' i], " +
+        "input[name*='client' i], input[id*='client' i], " +
+        "input[placeholder*='client' i], input[aria-label*='client' i]",
+    "[data-sensitive], [data-confidential], [data-private], " +
+        "[data-client-name], [data-customer-name], [data-account-number]",
+    "[class*='client-name' i], [class*='customer-name' i], " +
+        "[class*='account-number' i], [class*='access-token' i], " +
+        "[class*='api-key' i]"
+];
+
+function getScreenshotRedaction(page) {
+    const setting = process.env.CRAWLER_SCREENSHOT_REDACTION;
+    let enabled = true;
+
+    if (setting !== undefined) {
+        const normalized = setting.trim().toLowerCase();
+        if (normalized === "true" || normalized === "1") {
+            enabled = true;
+        } else if (normalized === "false" || normalized === "0") {
+            enabled = false;
+        } else {
+            throw new Error(
+                "CRAWLER_SCREENSHOT_REDACTION must be true, false, 1, or 0."
+            );
+        }
+    }
+
+    if (!enabled) {
+        return {};
+    }
+
+    const configuredSelectors = (
+        process.env.CRAWLER_SCREENSHOT_REDACTION_SELECTORS || ""
+    ).split(",").map(selector => selector.trim()).filter(Boolean);
+
+    const masks = [
+        ...DEFAULT_REDACTION_SELECTORS,
+        ...configuredSelectors
+    ].map(selector => page.locator(selector));
+
+    masks.push(page.getByText(
+        /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i
+    ));
+    masks.push(page.getByText(
+        /(?:api[_ -]?key|access[_ -]?token|bearer)\s*[:=]\s*[A-Z0-9._~+/-]{8,}/i
+    ));
+
+    return {
+        mask: masks,
+        maskColor: "#000000"
+    };
+}
+
 async function waitForPageReady(page, options = {}) {
     // The crawler may navigate only until domcontentloaded; wait for the full
     // document load before extracting data or taking a screenshot.
@@ -25,7 +88,6 @@ async function waitForPageReady(page, options = {}) {
         console.log(`Data page detected: ${currentUrl}`);
         console.log("Waiting for table data to load...");
 
-        // Poll table readiness directly so unrelated requests cannot delay capture.
         let tableReady = true;
         try {
             await page.waitForFunction(() => {
@@ -69,7 +131,7 @@ async function waitForPageReady(page, options = {}) {
                     hasEntryInfo
                 );
 
-            }, {
+            }, undefined, {
                 timeout: 45000
             });
         } catch (error) {
@@ -79,10 +141,9 @@ async function waitForPageReady(page, options = {}) {
             tableReady = false;
             console.warn(
                 "Table data did not finish loading before the timeout. " +
-                "Capturing the fully loaded page as-is."
+                "Capturing the rendered page as-is."
             );
         }
-
         if (tableReady) {
             console.log("Table data loaded successfully.");
         }
@@ -106,7 +167,7 @@ async function waitForPageReady(page, options = {}) {
                     Number.parseFloat(style.opacity) === 0 ||
                     skeleton.getClientRects().length === 0
                 );
-            }, {
+            }, undefined, {
                 timeout: 45000
             });
             console.log("Detail page data loaded successfully.");
@@ -116,7 +177,7 @@ async function waitForPageReady(page, options = {}) {
             }
             console.warn(
                 "Detail page data did not finish loading before the timeout. " +
-                "Capturing the fully loaded page as-is."
+                "Capturing the rendered page as-is."
             );
         }
     }
@@ -207,13 +268,25 @@ async function waitForPageReady(page, options = {}) {
 }
 
 async function captureScreenshot(target, screenshotOptions, options = {}) {
+    const page = typeof target.url === "function"
+        ? target
+        : target.page();
+    const redaction = getScreenshotRedaction(page);
+    const captureOptions = {
+        ...screenshotOptions,
+        ...redaction,
+        ...(screenshotOptions.mask && redaction.mask
+            ? { mask: [...screenshotOptions.mask, ...redaction.mask] }
+            : {})
+    };
+
     if (!options.allowFontFallback) {
-        return target.screenshot(screenshotOptions);
+        return target.screenshot(captureOptions);
     }
 
     try {
         return await target.screenshot({
-            ...screenshotOptions,
+            ...captureOptions,
             timeout: 5000
         });
     } catch (error) {
@@ -234,7 +307,7 @@ async function captureScreenshot(target, screenshotOptions, options = {}) {
         process.env.PW_TEST_SCREENSHOT_NO_FONTS_READY = "1";
         try {
             return await target.screenshot({
-                ...screenshotOptions,
+                ...captureOptions,
                 timeout: 30000
             });
         } finally {
