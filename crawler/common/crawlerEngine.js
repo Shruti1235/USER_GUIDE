@@ -103,6 +103,10 @@ async function crawlDataDetailSidebarStates({
     const sidebarCount = await sidebars.count();
     const controlsToClick = [];
     const seenControls = new Set();
+    const initialVisibleText = (await page.locator("body").innerText())
+        .replace(/\s+/g, " ")
+        .trim();
+    const seenSidebarContent = new Set([initialVisibleText]);
 
     for (let sidebarIndex = 0; sidebarIndex < sidebarCount; sidebarIndex++) {
         const controls = sidebars.nth(sidebarIndex)
@@ -150,6 +154,10 @@ async function crawlDataDetailSidebarStates({
                 }
 
                 if (tagName === "a" && href) {
+                    if (href.trim().startsWith("#")) {
+                        return null;
+                    }
+
                     if (
                         !href.startsWith("#") &&
                         href !== "#" &&
@@ -248,7 +256,7 @@ async function crawlDataDetailSidebarStates({
                 waitUntil: crawlerConfig.waitUntil,
                 timeout: crawlerConfig.timeout
             });
-            await waitForPageReady(page);
+            await waitForPageReady(page, { waitForStableContent: true });
             continue;
         }
 
@@ -265,9 +273,22 @@ async function crawlDataDetailSidebarStates({
         if (crawlerConfig.waitTime > 0) {
             await page.waitForTimeout(crawlerConfig.waitTime);
         }
-        await waitForPageReady(page);
+        await waitForPageReady(page, { waitForStableContent: true });
 
-        const pageData = await extractPageData(page);
+        const pageData = await extractPageData(page, {
+            excludeSelectors: ["footer", "[role='contentinfo']"]
+        });
+        const visibleText = (await page.locator("body").innerText())
+            .replace(/\s+/g, " ")
+            .trim();
+        if (
+            !visibleText ||
+            seenSidebarContent.has(visibleText)
+        ) {
+            continue;
+        }
+        seenSidebarContent.add(visibleText);
+
         pageData.captureLabel = `data-sidebar-${controlInfo.label
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, "-")
@@ -284,7 +305,7 @@ async function crawlDataDetailSidebarStates({
             await saveScreenshot(
                 page,
                 outputPaths.screenshotPath,
-                { resetScrollToTop: true }
+                { allowFontFallback: true }
             );
         }
 
@@ -501,7 +522,14 @@ async function crawlWebsite({
                 await page.waitForTimeout(crawlerConfig.waitTime);
             }
 
-            await waitForPageReady(page);
+            await waitForPageReady(page, site.id === "admin"
+                ? undefined
+                : {
+                    waitForStableContent: true,
+                    waitForDashboardData:
+                        site.id === "client" &&
+                        /^\/dashboard\/?$/.test(new URL(finalUrl).pathname)
+                });
             await waitForClientFilterPageReady(page, site, finalUrl);
             if (site.id === "admin") {
                 await closeAdminProductMenuIfOpen(page);
@@ -531,7 +559,8 @@ async function crawlWebsite({
             if (outputConfig.saveScreenshots) {
                 await saveScreenshot(
                     page,
-                    outputPaths.screenshotPath
+                    outputPaths.screenshotPath,
+                    { allowFontFallback: site.id !== "admin" }
                 );
 
                 // Extra screenshots only for forms that sit below the fold.
@@ -541,7 +570,8 @@ async function crawlWebsite({
                         outputPaths.screenshotPath,
                         {
                             seen: seenFormShots,
-                            keyPrefix: new URL(finalUrl).pathname
+                            keyPrefix: new URL(finalUrl).pathname,
+                            allowFontFallback: site.id !== "admin"
                         }
                     );
                 }

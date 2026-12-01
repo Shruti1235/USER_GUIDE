@@ -6,7 +6,7 @@ function isTimeoutError(error) {
     return error && error.name === "TimeoutError";
 }
 
-async function waitForPageReady(page) {
+async function waitForPageReady(page, options = {}) {
     // The crawler may navigate only until domcontentloaded; wait for the full
     // document load before extracting data or taking a screenshot.
     await page.waitForLoadState("load", {
@@ -120,6 +120,132 @@ async function waitForPageReady(page) {
             );
         }
     }
+
+    if (options.waitForDashboardData) {
+        console.log("Waiting for Client dashboard data to load...");
+
+        try {
+            await page.waitForLoadState("networkidle", {
+                timeout: 10000
+            });
+        } catch (error) {
+            if (!isTimeoutError(error)) {
+                throw error;
+            }
+            console.warn(
+                "Client dashboard requests did not reach network idle. " +
+                "Waiting for dashboard placeholders to disappear."
+            );
+        }
+
+        await page.waitForFunction(() => {
+            const placeholders = Array.from(document.querySelectorAll(
+                "[class*='skeleton' i], [class*='shimmer' i], " +
+                "[class*='placeholder' i]"
+            ));
+
+            return !placeholders.some(element => {
+                const style = window.getComputedStyle(element);
+                return (
+                    style.display !== "none" &&
+                    style.visibility !== "hidden" &&
+                    Number.parseFloat(style.opacity) !== 0 &&
+                    element.getClientRects().length > 0
+                );
+            });
+        }, null, {
+            timeout: 45000,
+            polling: 250
+        });
+        console.log("Client dashboard data loaded successfully.");
+    }
+
+    if (options.waitForStableContent) {
+        try {
+            await page.waitForFunction(() => {
+                const body = document.body;
+                if (!body) {
+                    return false;
+                }
+
+                const text = body.innerText.trim();
+                const loading = Array.from(document.querySelectorAll(
+                    "[aria-busy='true'], [role='progressbar'], " +
+                    ".page-skeleton, .main-loader"
+                )).some(element => {
+                    const style = window.getComputedStyle(element);
+                    return (
+                        style.display !== "none" &&
+                        style.visibility !== "hidden" &&
+                        Number.parseFloat(style.opacity) !== 0 &&
+                        element.getClientRects().length > 0
+                    );
+                });
+
+                const now = Date.now();
+                const previous = window.__crawlerPageStabilityState;
+                if (loading || !text || !previous || previous.text !== text) {
+                    window.__crawlerPageStabilityState = { text, since: now };
+                    return false;
+                }
+
+                return now - previous.since >= 1000;
+            }, null, {
+                timeout: 10000,
+                polling: 250
+            });
+        } catch (error) {
+            if (!isTimeoutError(error)) {
+                throw error;
+            }
+            console.warn(
+                "Page content did not stabilize before the timeout. " +
+                "Capturing the rendered page as-is."
+            );
+        }
+    }
+}
+
+async function captureScreenshot(target, screenshotOptions, options = {}) {
+    if (!options.allowFontFallback) {
+        return target.screenshot(screenshotOptions);
+    }
+
+    try {
+        return await target.screenshot({
+            ...screenshotOptions,
+            timeout: 5000
+        });
+    } catch (error) {
+        if (
+            !isTimeoutError(error) ||
+            !/waiting for fonts to load/i.test(error.message || "")
+        ) {
+            throw error;
+        }
+
+        console.warn(
+            "Screenshot font loading timed out. Retrying without waiting " +
+            "for web fonts."
+        );
+
+        const previousFontWaitSetting =
+            process.env.PW_TEST_SCREENSHOT_NO_FONTS_READY;
+        process.env.PW_TEST_SCREENSHOT_NO_FONTS_READY = "1";
+        try {
+            return await target.screenshot({
+                ...screenshotOptions,
+                timeout: 30000
+            });
+        } finally {
+            if (previousFontWaitSetting === undefined) {
+                delete process.env.PW_TEST_SCREENSHOT_NO_FONTS_READY;
+            } else {
+                process.env.PW_TEST_SCREENSHOT_NO_FONTS_READY =
+                    previousFontWaitSetting;
+            }
+        }
+    }
 }
 
 async function saveScreenshot(page, destination, options = {}) {
@@ -150,11 +276,11 @@ async function saveScreenshot(page, destination, options = {}) {
             }));
         }
 
-        await page.screenshot({
+        await captureScreenshot(page, {
             path: destination,
             fullPage: false,
             animations: "disabled"
-        });
+        }, options);
     } finally {
         if (scrollPosition) {
             await page.evaluate(
@@ -280,10 +406,10 @@ async function captureFormScreenshots(page, screenshotPath, options = {}) {
         try {
             if (state.tall) {
                 // Taller than the viewport: capture the whole form element.
-                await locator.screenshot({
+                await captureScreenshot(locator, {
                     path: destination,
                     animations: "disabled"
-                });
+                }, options);
                 handled.add(form.id);
             } else {
                 await locator.evaluate(element => element.scrollIntoView({
@@ -291,11 +417,11 @@ async function captureFormScreenshots(page, screenshotPath, options = {}) {
                     inline: "nearest"
                 }));
                 await page.waitForTimeout(300);
-                await page.screenshot({
+                await captureScreenshot(page, {
                     path: destination,
                     fullPage: false,
                     animations: "disabled"
-                });
+                }, options);
                 handled.add(form.id);
 
                 // Any other pending form now fully visible shares this screenshot.

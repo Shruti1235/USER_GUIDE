@@ -15,6 +15,18 @@ const { savePageOutput } = require("./outputManager");
 
 const crypto = require("crypto");
 
+async function waitForCrawlPageReady(page, site) {
+    if (site.id === "admin") {
+        return waitForPageReady(page);
+    }
+    return waitForPageReady(page, {
+        waitForStableContent: true,
+        waitForDashboardData:
+            site.id === "client" &&
+            /^\/dashboard\/?$/.test(new URL(page.url()).pathname)
+    });
+}
+
 const DEFAULTS = {
     enabled: true,
     excludeSites: ["admin"],
@@ -53,6 +65,18 @@ const TAB_SELECTOR = [
     ".nav-tabs .nav-link",
     ".nav-pills .nav-link",
     "[data-crawler-tab]"
+].join(", ");
+
+const CAROUSEL_SELECTOR = [
+    "[aria-roledescription='carousel' i]",
+    "[data-ride='carousel']",
+    "[data-bs-ride='carousel']",
+    "[class*='carousel' i]",
+    "[class*='swiper' i]",
+    "[class*='slick' i]",
+    "[class*='owl-' i]",
+    "[class*='splide' i]",
+    "[class*='glide' i]"
 ].join(", ");
 
 const ACCORDION_SELECTOR = [
@@ -108,8 +132,23 @@ function pageSlug(url) {
 
 // Describe every candidate control in the page (runs in the browser).
 async function listCandidates(page, selector, kind, onlyActive = false, denySource = "", actionSource = "") {
-    return page.evaluate(({ selector, kind, onlyActive, detectGroups, denySource, actionSource }) => {
+    return page.evaluate(({
+        selector,
+        kind,
+        onlyActive,
+        detectGroups,
+        denySource,
+        actionSource,
+        carouselSelector
+    }) => {
         const clean = s => (s || "").replace(/\s+/g, " ").trim();
+        const isCarouselControl = element => {
+            const label = clean(element.innerText) ||
+                element.getAttribute("aria-label") ||
+                element.getAttribute("title") || "";
+            return Boolean(element.closest(carouselSelector)) ||
+                /^(?:go to\s+)?slide(?:\s+\d+)?$/i.test(label);
+        };
         const out = [];
 
         // Tag tab-like groups ("Agencies | Vendors") so they match the selector.
@@ -140,6 +179,7 @@ async function listCandidates(page, selector, kind, onlyActive = false, denySour
             const seenGroups = new Set();
             document.querySelectorAll("a, button, [role='button'], [tabindex], li, span, div").forEach(clk => {
                 if (!isClickable(clk) && !clk.querySelector(NATIVE_CLICK)) return;
+                if (isCarouselControl(clk)) return;
                 if (clk.closest(
                     "footer, [role='contentinfo'], body > header, [role='banner'], nav, aside, " +
                     "[role='navigation'], .modal, [role='dialog'], [aria-modal='true'], .pagination, .pager, " +
@@ -161,6 +201,9 @@ async function listCandidates(page, selector, kind, onlyActive = false, denySour
                 }));
                 if (items.length < 2 || items.length > 8) return;
                 if (items.some(i => !i.target || !vis(i.target))) return;
+                if (items.some(i =>
+                    isCarouselControl(i.target) || isCarouselControl(i.u)
+                )) return;
                 const labels = items.map(i => clean(i.target.innerText) || i.target.getAttribute("aria-label") || "");
                 if (labels.some(l => !l || l.length > 30)) return;
                 if (labels.some(l => /\bfilters?\b/i.test(l))) return;   // Keyword | Filter mode toggles
@@ -209,6 +252,7 @@ async function listCandidates(page, selector, kind, onlyActive = false, denySour
             const label = clean(el.innerText) ||
                 el.getAttribute("aria-label") || el.getAttribute("title") ||
                 el.getAttribute("value") || "";
+            if (kind === "tab" && isCarouselControl(el)) return;
             const type = (el.getAttribute("type") || "").toLowerCase();
             const href = el.getAttribute("href") || "";
             const isRealNav = el.tagName === "A" && href &&
@@ -254,7 +298,15 @@ async function listCandidates(page, selector, kind, onlyActive = false, denySour
             });
         });
         return out;
-    }, { selector, kind, onlyActive, detectGroups: DETECT_TAB_GROUPS, denySource, actionSource });
+    }, {
+        selector,
+        kind,
+        onlyActive,
+        detectGroups: DETECT_TAB_GROUPS,
+        denySource,
+        actionSource,
+        carouselSelector: CAROUSEL_SELECTOR
+    });
 }
 
 function isDenied(label, cfg) {
@@ -309,7 +361,7 @@ async function closeModal(page, pageUrl, crawlerConfig) {
         await page.goto(pageUrl, {
             waitUntil: crawlerConfig.waitUntil, timeout: crawlerConfig.timeout
         });
-        await waitForPageReady(page);
+        await waitForCrawlPageReady(page, site);
         return false;
     }
     return true;
@@ -334,12 +386,15 @@ async function capture({ page, site, ctx, pageUrl, pageNumber, label, interactio
         outputRoot: ctx.outputRoot, siteId: site.id, pageNumber, pageData
     });
     if (ctx.outputConfig.saveScreenshots) {
-        await saveScreenshot(page, paths.screenshotPath);
+        await saveScreenshot(page, paths.screenshotPath, {
+            allowFontFallback: site.id !== "admin"
+        });
         // Forms below the fold get an extra shot (not for modals: the page behind is covered).
         if (!skipForms && shouldCaptureFormScreenshots(ctx.outputConfig, site)) {
             await captureFormScreenshots(page, paths.screenshotPath, {
                 seen: ctx.seenForms,
-                keyPrefix: new URL(pageUrl).pathname
+                keyPrefix: new URL(pageUrl).pathname,
+                allowFontFallback: site.id !== "admin"
             });
         }
     }
@@ -390,7 +445,7 @@ async function crawlInteractiveStates({
 
     const settle = async () => {
         await page.waitForTimeout(cfg.settleMs);
-        await waitForPageReady(page);
+        await waitForCrawlPageReady(page, site);
     };
 
     // ---------- TABS & ACCORDIONS (re-query every loop; the DOM changes after clicks) ----------
@@ -425,7 +480,7 @@ async function crawlInteractiveStates({
                 // The "tab" was really navigation. Queue it and go back.
                 result.links.push({ href: page.url(), text: next.label });
                 await page.goto(pageUrl, { waitUntil: crawlerConfig.waitUntil, timeout: crawlerConfig.timeout });
-                await waitForPageReady(page);
+                await waitForCrawlPageReady(page, site);
                 continue;
             }
             await settle();
@@ -445,7 +500,7 @@ async function crawlInteractiveStates({
     // Tabs change the page state; return to the default state before looking for modals.
     if (cfg.modals && cfg.tabs && done > 0) {
         await page.goto(pageUrl, { waitUntil: crawlerConfig.waitUntil, timeout: crawlerConfig.timeout });
-        await waitForPageReady(page);
+        await waitForCrawlPageReady(page, site);
     }
 
     // ---------- MODALS ----------
@@ -467,7 +522,7 @@ async function crawlInteractiveStates({
             if (new URL(page.url()).pathname !== new URL(before).pathname) {
                 result.links.push({ href: page.url(), text: c.label });
                 await page.goto(pageUrl, { waitUntil: crawlerConfig.waitUntil, timeout: crawlerConfig.timeout });
-                await waitForPageReady(page);
+                await waitForCrawlPageReady(page, site);
                 continue;
             }
 
