@@ -2,6 +2,7 @@ const path = require("path");
 
 const {
     normalizeUrl,
+    isDownloadUrl,
     getDataDetailEndpoint,
     getClientIdDetailEndpoint,
     isWageDeterminationDetailUrl,
@@ -311,7 +312,16 @@ async function crawlDataDetailSidebarStates({
             outputRoot,
             siteId: site.id,
             pageNumber: pageCount + 1,
-            pageData
+            pageData,
+            screenshotsEnabled: outputConfig.saveScreenshots,
+            navigationTracker: site.navigationTracker,
+            navigationContext: {
+                interaction: {
+                    type: "sidebar",
+                    label: controlInfo.label,
+                    parentUrl: pageUrl
+                }
+            }
         });
         if (outputConfig.saveScreenshots) {
             await saveScreenshot(
@@ -407,7 +417,7 @@ async function crawlWebsite({
         crawlerConfig
     );
 
-    if (!startUrl) {
+    if (!startUrl || isDownloadUrl(startUrl)) {
         throw new Error(`${site.name}: Invalid crawling start URL.`);
     }
 
@@ -451,6 +461,7 @@ async function crawlWebsite({
     }
 
     let pageCount = 0;
+    const failedPages = [];
 
     // Controls in header/nav/sidebar are captured once per site, not on every page.
     const seenInteractionControls = new Set();
@@ -546,6 +557,7 @@ async function crawlWebsite({
             if (site.id === "admin") {
                 await closeAdminProductMenuIfOpen(page);
             }
+            await site.navigationTracker?.observeNavigation(page);
 
             // Extract information from the current page.
             console.log("Extracting page information...");
@@ -564,7 +576,13 @@ async function crawlWebsite({
                 outputRoot,
                 siteId: site.id,
                 pageNumber: nextPageNumber,
-                pageData
+                pageData,
+                screenshotsEnabled: outputConfig.saveScreenshots,
+                navigationTracker: site.navigationTracker,
+                navigationContext: {
+                    captureType: "page",
+                    requestedUrl: currentUrl
+                }
             });
 
             // Save viewport screenshot.
@@ -651,6 +669,16 @@ async function crawlWebsite({
 
             // Find links for the next crawling cycle.
             const links = [...(pageData.links || []), ...interactionLinks];
+            const menuLinks = new Set(
+                (pageData.navigation || [])
+                    .flatMap(navigation => navigation.links || [])
+                    .map(link => normalizeUrl(
+                        link.href,
+                        site,
+                        crawlerConfig
+                    ))
+                    .filter(Boolean)
+            );
 
             for (const link of links) {
                 if (site.id === "admin") {
@@ -713,6 +741,31 @@ async function crawlWebsite({
 
                 if (!normalizedLink) {
                     continue;
+                }
+
+                if (isDownloadUrl(normalizedLink)) {
+                    console.log(
+                        `${site.name}: Skipping file/download link: ` +
+                        normalizedLink
+                    );
+                    continue;
+                }
+
+                if (site.navigationTracker) {
+                    site.navigationTracker.recordNavigation({
+                        fromUrl: finalUrl,
+                        toUrl: normalizedLink,
+                        actionType: link.navigationType ||
+                            (menuLinks.has(normalizedLink)
+                                ? "menu-navigation"
+                                : "link-navigation"),
+                        navigationMethod: link.navigationType
+                            ? "click"
+                            : "crawler-discovered-link",
+                        triggerText: link.text,
+                        elementType: link.elementType || "link",
+                        observedOnly: true
+                    });
                 }
 
                 const detailEndpoint =
@@ -792,10 +845,29 @@ async function crawlWebsite({
             console.log(`New links in queue: ${queue.length}`);
 
         } catch (error) {
-            throw new Error(
-                `${site.name}: Failed to crawl ${currentUrl}: ` +
-                `${error && error.message ? error.message : String(error)}`
-            );
+            const message = error && error.message
+                ? error.message
+                : String(error);
+            if (
+                isDownloadUrl(currentUrl) ||
+                /download is starting/i.test(message)
+            ) {
+                console.warn(
+                    `${site.name}: Skipping download response for ` +
+                    `${currentUrl}: ${message}`
+                );
+            } else if (currentUrl === startUrl) {
+                throw new Error(
+                    `${site.name}: Failed to crawl required start page ` +
+                    `${currentUrl}: ${message}`
+                );
+            } else {
+                console.warn(
+                    `${site.name}: Failed to crawl ${currentUrl}; ` +
+                    `continuing with the next page: ${message}`
+                );
+                failedPages.push({ url: currentUrl, message });
+            }
         } finally {
             if (currentDetailEndpoint) {
                 const queuedUrl =
@@ -832,6 +904,16 @@ async function crawlWebsite({
                 crawlerConfig.delayBetweenPages
             );
         }
+    }
+
+    if (failedPages.length > 0) {
+        const failedPageList = failedPages
+            .map(({ url }) => url)
+            .join(", ");
+        throw new Error(
+            `${site.name}: Crawl incomplete; ${failedPages.length} page(s) ` +
+            `failed: ${failedPageList}`
+        );
     }
 
     console.log("\n======================================");

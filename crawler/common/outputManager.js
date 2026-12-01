@@ -50,6 +50,11 @@ function getScreenshotPath(pageFolder) {
     return path.join(pageFolder, "screenshot.png");
 }
 
+function getPageJsonPath(pageFolder) {
+    const folderName = path.basename(pageFolder);
+    return path.join(pageFolder, `${folderName}.json`);
+}
+
 function savePageOutput({
     outputRoot,
     siteId,
@@ -57,7 +62,10 @@ function savePageOutput({
     pageData,
     folderName,
     saveJson = true,
-    outputFolder = "pages"
+    outputFolder = "pages",
+    screenshotsEnabled = true,
+    navigationTracker,
+    navigationContext
 }) {
     const pageTitle =
         pageData.captureLabel ||
@@ -73,14 +81,41 @@ function savePageOutput({
         outputFolder
     );
 
+    const outputPaths = {
+        pageFolder,
+        jsonPath: saveJson ? getPageJsonPath(pageFolder) : null,
+        screenshotPath: getScreenshotPath(pageFolder)
+    };
+
+    if (navigationTracker) {
+        try {
+            navigationTracker.recordPage(
+                pageData,
+                {
+                    ...outputPaths,
+                    screenshotPath: screenshotsEnabled
+                        ? outputPaths.screenshotPath
+                        : null
+                },
+                navigationContext
+            );
+        } catch (error) {
+            const message = error && error.message
+                ? error.message
+                : String(error);
+            console.warn(
+                `Navigation metadata could not be recorded: ${message}`
+            );
+        }
+    }
+
     const jsonPath = saveJson
         ? savePageJson(pageFolder, pageData)
         : null;
 
     return {
-        pageFolder,
-        jsonPath,
-        screenshotPath: getScreenshotPath(pageFolder)
+        ...outputPaths,
+        jsonPath
     };
 }
 

@@ -51,6 +51,37 @@ function normalizeUrl(url, site, crawlerConfig) {
     }
 }
 
+function isDownloadUrl(value) {
+    try {
+        const url = new URL(value);
+        let pathname = url.pathname;
+        try {
+            pathname = decodeURIComponent(pathname);
+        } catch {
+            // Keep the encoded path if it contains malformed escapes.
+        }
+
+        if (/(?:^|\/)documents(?:\/|$)/i.test(pathname)) {
+            return true;
+        }
+
+        const hasDownloadParameter = Array.from(url.searchParams.entries())
+            .some(([name, parameterValue]) =>
+                name.toLowerCase() === "download" &&
+                parameterValue.toLowerCase() === "true"
+            );
+        if (hasDownloadParameter) {
+            return true;
+        }
+
+        return /\.(?:xlsx|xls|csv|pdf|zip|docx|png|jpg)$/i.test(
+            pathname.replace(/\/+$/, "")
+        );
+    } catch {
+        return false;
+    }
+}
+
 function getDataDetailEndpoint(url) {
     try {
         const segments = new URL(url).pathname
@@ -144,6 +175,7 @@ function isLoginLink(link) {
 
 module.exports = {
     normalizeUrl,
+    isDownloadUrl,
     getDataDetailEndpoint,
     getClientIdDetailEndpoint,
     isWageDeterminationDetailUrl,

@@ -22,14 +22,29 @@ async function captureLoginPage(page, site, outputConfig) {
     fs.mkdirSync(loginFolder, { recursive: true });
 
     // Extract login page information
+    await site.navigationTracker?.observeNavigation(page);
     const pageData = await extractPageData(page);
 
     pageData.pageInfo.url = page.url();
+    const jsonPath = outputConfig.saveIndividualJson
+        ? path.join(loginFolder, "login-page.json")
+        : null;
+    const screenshotPath = path.join(loginFolder, "screenshot.png");
+
+    site.navigationTracker?.recordPage(pageData, {
+        pageFolder: loginFolder,
+        jsonPath,
+        screenshotPath: outputConfig.saveScreenshots
+            ? screenshotPath
+            : null
+    }, {
+        captureType: "page",
+        navigationType: "authentication",
+        navigationMethod: "page.goto"
+    });
 
     // Save login page JSON
     if (outputConfig.saveIndividualJson) {
-        const jsonPath = path.join(loginFolder, "login-page.json");
-
         fs.writeFileSync(
             jsonPath,
             JSON.stringify(pageData, null, 2),
@@ -41,11 +56,6 @@ async function captureLoginPage(page, site, outputConfig) {
 
     // Save login page screenshot
     if (outputConfig.saveScreenshots) {
-        const screenshotPath = path.join(
-            loginFolder,
-            "screenshot.png"
-        );
-
         await saveScreenshot(page, screenshotPath);
     }
 }
@@ -66,6 +76,14 @@ async function loginWebsite(page, site, crawlerConfig, outputConfig) {
 
     console.log(`${site.name}: Opening login page...`);
 
+    site.navigationTracker?.recordNavigation({
+        toUrl: site.loginUrl,
+        actionType: "authentication",
+        navigationMethod: "page.goto",
+        triggerText: "Login",
+        elementType: "form",
+        observedOnly: true
+    });
     await page.goto(site.loginUrl, {
         waitUntil: crawlerConfig.waitUntil,
         timeout: crawlerConfig.timeout
@@ -111,6 +129,17 @@ async function loginWebsite(page, site, crawlerConfig, outputConfig) {
             page.locator(auth.submitSelector).click()
         ]);
     }
+
+    site.navigationTracker?.recordNavigation({
+        fromUrl: initialUrl,
+        toUrl: page.url(),
+        actionType: "authentication-redirect",
+        navigationMethod: "authentication",
+        triggerText: "Login",
+        elementType: "button",
+        observedOnly: true
+    });
+    await site.navigationTracker?.observeNavigation(page);
 
     console.log(`${site.name}: Login successful.`);
     console.log(`${site.name}: Post-login URL: ${page.url()}`);

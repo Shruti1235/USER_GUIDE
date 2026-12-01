@@ -7,6 +7,7 @@ const {
 const { createBrowser } = require("../../common/browserManager");
 const { loginClient } = require("./login");
 const { crawlWebsite } = require("../../common/crawlerEngine");
+const { createNavigationTracker } = require("../../navigationTracker");
 
 async function runClientCrawler() {
     const config = loadConfig();
@@ -20,6 +21,11 @@ async function runClientCrawler() {
     }
 
     const site = resolveWebsiteConfig(clientSite);
+    site.navigationTracker = createNavigationTracker(
+        site.id,
+        config.output.folder,
+        site
+    );
 
     let browser;
 
@@ -50,9 +56,13 @@ async function runClientCrawler() {
         });
 
     } finally {
-        if (browser) {
-            await browser.close();
-            console.log("Client browser closed.");
+        try {
+            if (browser) {
+                await browser.close();
+                console.log("Client browser closed.");
+            }
+        } finally {
+            site.navigationTracker?.finalize();
         }
     }
 }

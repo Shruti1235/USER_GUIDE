@@ -6,6 +6,7 @@ const {
 
 const { createBrowser } = require("../../common/browserManager");
 const { loginAdmin } = require("./login");
+const { createNavigationTracker } = require("../../navigationTracker");
 const path = require("path");
 const { extractPageData } = require("../../common/dataExtractor");
 const { waitForPageReady, saveScreenshot } = require("../../common/screenshot");
@@ -32,11 +33,13 @@ async function saveAdminState(
     crawlerConfig,
     outputConfig,
     label,
-    folderName
+    folderName,
+    navigationContext = {}
 ) {
     await waitForPageReady(page);
     await closeAdminProductMenuIfOpen(page);
     await page.waitForTimeout(crawlerConfig.waitTime || 0);
+    await site.navigationTracker?.observeNavigation(page);
     const pageData = await extractPageData(page, {
         excludeSelectors: ADMIN_CHROME_SELECTORS
     });
@@ -52,7 +55,19 @@ async function saveAdminState(
         siteId: site.id,
         pageNumber: adminOutputPageNumber++,
         pageData,
-        folderName
+        folderName,
+        screenshotsEnabled: outputConfig.saveScreenshots,
+        navigationTracker: site.navigationTracker,
+        navigationContext: {
+            captureType: "state",
+            interactionType: /modal|upload-invoice|edit-name/i.test(label)
+                ? "modal"
+                : /dropdown|recipient-selected/i.test(label)
+                    ? "dropdown"
+                    : "workflow-step",
+            label,
+            ...navigationContext
+        }
     });
     if (outputConfig.saveScreenshots) {
         await saveScreenshot(page, outputPaths.screenshotPath);
@@ -79,6 +94,16 @@ async function crawlAdminUrl(page, site, crawlerConfig, outputConfig, url, label
         console.log(`Skipping excluded Admin page: ${url}`);
         return;
     }
+
+    site.navigationTracker?.recordNavigation({
+        fromUrl: page.url(),
+        toUrl: url,
+        actionType: "direct-navigation",
+        navigationMethod: "page.goto",
+        triggerText: label,
+        elementType: "crawler",
+        observedOnly: true
+    });
 
     await page.goto(url, {
         waitUntil: crawlerConfig.waitUntil,
@@ -108,7 +133,7 @@ function getActionLocator(page, name) {
     }).first();
 }
 
-async function clickAdminAction(page, name, timeout) {
+async function clickAdminAction(page, name, timeout, site) {
     await acceptCookieConsent(page);
     const action = getActionLocator(page, name);
     const textAction = page.locator("button, a, [role='button']")
@@ -129,6 +154,7 @@ async function clickAdminAction(page, name, timeout) {
         selectedAction = textAction;
     }
 
+    const fromUrl = page.url();
     await selectedAction.click();
     await page.waitForLoadState("load", { timeout }).catch(error => {
         if (error.name !== "TimeoutError") {
@@ -136,6 +162,17 @@ async function clickAdminAction(page, name, timeout) {
         }
     });
     await waitForPageReady(page);
+    if (page.url() !== fromUrl) {
+        site.navigationTracker?.recordNavigation({
+            fromUrl,
+            toUrl: page.url(),
+            actionType: "button-navigation",
+            navigationMethod: "click",
+            triggerText: name,
+            elementType: "button",
+            observedOnly: true
+        });
+    }
 }
 
 async function crawlInvoiceWorkflow(page, site, crawlerConfig, outputConfig, base) {
@@ -149,7 +186,7 @@ async function crawlInvoiceWorkflow(page, site, crawlerConfig, outputConfig, bas
         "invoices-and-payment"
     );
 
-    await clickAdminAction(page, "Upload Invoice", timeout);
+    await clickAdminAction(page, "Upload Invoice", timeout, site);
     await page.waitForFunction(() => {
         const modalIsVisible = Array.from(
             document.querySelectorAll(".modal, [role='dialog']")
@@ -222,7 +259,7 @@ async function crawlInvoiceWorkflow(page, site, crawlerConfig, outputConfig, bas
         "invoices-recipient-selected"
     );
 
-    await clickAdminAction(page, "Continue", timeout);
+    await clickAdminAction(page, "Continue", timeout, site);
     await saveAdminState(
         page,
         site,
@@ -231,7 +268,7 @@ async function crawlInvoiceWorkflow(page, site, crawlerConfig, outputConfig, bas
         "invoices-continue"
     );
 
-    await clickAdminAction(page, "Publish Invoice", timeout);
+    await clickAdminAction(page, "Publish Invoice", timeout, site);
     await saveAdminState(
         page,
         site,
@@ -246,6 +283,7 @@ async function crawlUnreadNotifications(page, site, crawlerConfig, outputConfig)
     const unreadTab = page.locator("a[href*='tab=unread']").first();
     await unreadTab.waitFor({ state: "visible", timeout });
 
+    const notificationsUrl = page.url();
     const unreadUrl = new URL(
         await unreadTab.getAttribute("href"),
         page.url()
@@ -255,13 +293,32 @@ async function crawlUnreadNotifications(page, site, crawlerConfig, outputConfig)
         unreadTab.click()
     ]);
     await waitForPageReady(page);
+    site.navigationTracker?.recordNavigation({
+        fromUrl: notificationsUrl,
+        toUrl: unreadUrl,
+        actionType: "tab-navigation",
+        navigationMethod: "click",
+        triggerText: "Unread",
+        elementType: "tab",
+        observedOnly: true
+    });
     await page.waitForTimeout(crawlerConfig.waitTime || 0);
     await saveAdminState(
         page,
         site,
         crawlerConfig,
         outputConfig,
-        "notifications-unread"
+        "notifications-unread",
+        undefined,
+        {
+            interaction: {
+                type: "tab",
+                label: "Unread",
+                parentUrl: notificationsUrl,
+                destinationUrl: unreadUrl,
+                elementType: "tab"
+            }
+        }
     );
 }
 
@@ -276,7 +333,7 @@ async function crawlUserProfileWorkflow(page, site, crawlerConfig, outputConfig,
         "user-profile"
     );
 
-    await clickAdminAction(page, "Edit Name", timeout);
+    await clickAdminAction(page, "Edit Name", timeout, site);
     const modal = page.locator(".modal:visible, [role='dialog']:visible").last();
     await modal.waitFor({ state: "visible", timeout });
     await waitForPageReady(page);
@@ -985,6 +1042,11 @@ async function runAdminCrawler() {
     }
 
     const site = resolveWebsiteConfig(adminSite);
+    site.navigationTracker = createNavigationTracker(
+        site.id,
+        config.output.folder,
+        site
+    );
 
     let browser;
 
@@ -1016,9 +1078,13 @@ async function runAdminCrawler() {
         );
 
     } finally {
-        if (browser) {
-            await browser.close();
-            console.log("Admin browser closed.");
+        try {
+            if (browser) {
+                await browser.close();
+                console.log("Admin browser closed.");
+            }
+        } finally {
+            site.navigationTracker?.finalize();
         }
     }
 }

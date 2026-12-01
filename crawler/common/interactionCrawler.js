@@ -383,7 +383,18 @@ async function capture({ page, site, ctx, pageUrl, pageNumber, label, interactio
     if (extra) Object.assign(pageData, extra);
 
     const paths = savePageOutput({
-        outputRoot: ctx.outputRoot, siteId: site.id, pageNumber, pageData
+        outputRoot: ctx.outputRoot,
+        siteId: site.id,
+        pageNumber,
+        pageData,
+        screenshotsEnabled: ctx.outputConfig.saveScreenshots,
+        navigationTracker: site.navigationTracker,
+        navigationContext: {
+            interaction: {
+                ...interaction,
+                parentUrl: pageUrl
+            }
+        }
     });
     if (ctx.outputConfig.saveScreenshots) {
         await saveScreenshot(page, paths.screenshotPath, {
@@ -478,7 +489,12 @@ async function crawlInteractiveStates({
 
             if (new URL(page.url()).pathname !== new URL(before).pathname) {
                 // The "tab" was really navigation. Queue it and go back.
-                result.links.push({ href: page.url(), text: next.label });
+                result.links.push({
+                    href: page.url(),
+                    text: next.label,
+                    navigationType: "tab-navigation",
+                    elementType: "tab"
+                });
                 await page.goto(pageUrl, { waitUntil: crawlerConfig.waitUntil, timeout: crawlerConfig.timeout });
                 await waitForCrawlPageReady(page, site);
                 continue;
@@ -520,7 +536,12 @@ async function crawlInteractiveStates({
             } catch { continue; }
 
             if (new URL(page.url()).pathname !== new URL(before).pathname) {
-                result.links.push({ href: page.url(), text: c.label });
+                result.links.push({
+                    href: page.url(),
+                    text: c.label,
+                    navigationType: "button-navigation",
+                    elementType: "button"
+                });
                 await page.goto(pageUrl, { waitUntil: crawlerConfig.waitUntil, timeout: crawlerConfig.timeout });
                 await waitForCrawlPageReady(page, site);
                 continue;

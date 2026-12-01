@@ -12,6 +12,7 @@ let initialNavigationPageNumber = 1;
 
 async function saveAdminPage(page, site, outputConfig, label) {
     await closeAdminProductMenuIfOpen(page);
+    await site.navigationTracker?.observeNavigation(page);
     const outputRoot = path.resolve(
         process.cwd(),
         outputConfig.folder || "output"
@@ -29,7 +30,13 @@ async function saveAdminPage(page, site, outputConfig, label) {
         pageData,
         folderName: label,
         saveJson: outputConfig.saveIndividualJson,
-        outputFolder: "login"
+        outputFolder: "login",
+        screenshotsEnabled: outputConfig.saveScreenshots,
+        navigationTracker: site.navigationTracker,
+        navigationContext: {
+            captureType: "page",
+            label
+        }
     });
 
     if (outputConfig.saveScreenshots) {
@@ -52,13 +59,21 @@ async function clickFirst(page, selectors) {
 
 async function loginAdmin(page, site, crawlerConfig, outputConfig) {
     console.log("\n========== ADMIN LOGIN ==========");
-    await page.goto("https://platform.nlproducts.net/", {
+    const homepageUrl = "https://platform.nlproducts.net/";
+    site.navigationTracker?.recordNavigation({
+        toUrl: homepageUrl,
+        actionType: "landing-page",
+        navigationMethod: "page.goto",
+        observedOnly: true
+    });
+    await page.goto(homepageUrl, {
         waitUntil: crawlerConfig.waitUntil,
         timeout: crawlerConfig.timeout
     });
     await waitForPageReady(page);
     await saveAdminPage(page, site, outputConfig, "homepage");
 
+    const homepageBeforeSignUp = page.url();
     const signUpClicked = await clickFirst(page, [
         "a[href*='/sign-up']",
         "button:has-text('Sign Up')",
@@ -69,8 +84,18 @@ async function loginAdmin(page, site, crawlerConfig, outputConfig) {
     }
     await page.waitForLoadState("load", { timeout: crawlerConfig.timeout });
     await waitForPageReady(page);
+    site.navigationTracker?.recordNavigation({
+        fromUrl: homepageBeforeSignUp,
+        toUrl: page.url(),
+        actionType: "authentication",
+        navigationMethod: "click",
+        triggerText: "Sign Up",
+        elementType: "link-or-button",
+        observedOnly: true
+    });
     await saveAdminPage(page, site, outputConfig, "sign-up");
 
+    const signupUrl = page.url();
     const loginClicked = await clickFirst(page, [
         "a[href*='/login']",
         "button:has-text('Login')",
@@ -83,6 +108,15 @@ async function loginAdmin(page, site, crawlerConfig, outputConfig) {
     }
     await page.waitForLoadState("load", { timeout: crawlerConfig.timeout });
     await waitForPageReady(page);
+    site.navigationTracker?.recordNavigation({
+        fromUrl: signupUrl,
+        toUrl: page.url(),
+        actionType: "authentication",
+        navigationMethod: "click",
+        triggerText: "Login",
+        elementType: "link-or-button",
+        observedOnly: true
+    });
     await saveAdminPage(page, site, outputConfig, "login");
 
     const auth = site.auth;
@@ -90,6 +124,7 @@ async function loginAdmin(page, site, crawlerConfig, outputConfig) {
         state: "visible",
         timeout: crawlerConfig.timeout
     });
+    const loginPageUrl = page.url();
     await page.locator(auth.usernameSelector).fill(auth.username);
     await page.locator(auth.passwordSelector).fill(auth.password);
 
@@ -101,8 +136,16 @@ async function loginAdmin(page, site, crawlerConfig, outputConfig) {
         page.locator(auth.submitSelector).click()
     ]);
 
+    site.navigationTracker?.recordNavigation({
+        fromUrl: loginPageUrl,
+        toUrl: page.url(),
+        actionType: "authentication-redirect",
+        navigationMethod: "authentication",
+        triggerText: "Login",
+        elementType: "button",
+        observedOnly: true
+    });
     await waitForPageReady(page);
-    await saveAdminPage(page, site, outputConfig, "accounts-home");
     console.log("Admin login process completed.");
     return page.url();
 }

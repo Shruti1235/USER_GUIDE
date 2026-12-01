@@ -6,6 +6,7 @@ const {
 
 const { createBrowser } = require("../../common/browserManager");
 const { crawlWebsite } = require("../../common/crawlerEngine");
+const { createNavigationTracker } = require("../../navigationTracker");
 
 async function runPublicCrawler() {
     const config = loadConfig();
@@ -19,6 +20,11 @@ async function runPublicCrawler() {
     }
 
     const site = resolveWebsiteConfig(publicSite);
+    site.navigationTracker = createNavigationTracker(
+        site.id,
+        config.output.folder,
+        site
+    );
 
     let browser;
 
@@ -40,9 +46,13 @@ async function runPublicCrawler() {
         });
 
     } finally {
-        if (browser) {
-            await browser.close();
-            console.log("Public browser closed.");
+        try {
+            if (browser) {
+                await browser.close();
+                console.log("Public browser closed.");
+            }
+        } finally {
+            site.navigationTracker?.finalize();
         }
     }
 }
