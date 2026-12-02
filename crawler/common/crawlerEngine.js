@@ -537,14 +537,9 @@ async function crawlWebsite({
                 continue;
             }
 
-            const isDataListingPage =
-                /^\/data\/[^/]+\/?$/.test(new URL(finalUrl).pathname);
-
-            // Data listings wait on their actual table-ready condition instead.
-            if (crawlerConfig.waitTime > 0 && !isDataListingPage) {
-                await page.waitForTimeout(crawlerConfig.waitTime);
-            }
-
+            // Readiness checks below return as soon as page content is ready;
+            // avoid an unconditional delay on every page. Data listings use
+            // their table-specific readiness condition in waitForPageReady.
             await waitForPageReady(page, site.id === "admin"
                 ? undefined
                 : {
@@ -908,7 +903,7 @@ async function crawlWebsite({
 
     if (failedPages.length > 0) {
         const failedPageList = failedPages
-            .map(({ url }) => url)
+            .map(({ url, message }) => `${url} (${message})`)
             .join(", ");
         throw new Error(
             `${site.name}: Crawl incomplete; ${failedPages.length} page(s) ` +

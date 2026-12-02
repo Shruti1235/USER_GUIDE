@@ -3,7 +3,24 @@ const path = require("path");
 const { acceptCookieConsent } = require("./cookieConsent");
 
 function isTimeoutError(error) {
-    return error && error.name === "TimeoutError";
+    return Boolean(error && (
+        error.name === "TimeoutError" ||
+        /timed out|timeout/i.test(error.message || "")
+    ));
+}
+
+async function waitForLoadSoft(page, timeout = 2000) {
+    try {
+        await page.waitForLoadState("load", { timeout });
+    } catch (error) {
+        if (!isTimeoutError(error)) {
+            throw error;
+        }
+        console.warn(
+            `Load event did not fire within ${timeout}ms for ${page.url()}. ` +
+            "Continuing with the rendered page."
+        );
+    }
 }
 
 const DEFAULT_REDACTION_SELECTORS = [
@@ -70,11 +87,9 @@ function getScreenshotRedaction(page) {
 }
 
 async function waitForPageReady(page, options = {}) {
-    // The crawler may navigate only until domcontentloaded; wait for the full
-    // document load before extracting data or taking a screenshot.
-    await page.waitForLoadState("load", {
-        timeout: 30000
-    });
+    // Do not let slow third-party resources block page extraction. The crawler
+    // navigates to DOMContentLoaded and then waits on page-specific readiness.
+    await waitForLoadSoft(page);
     await acceptCookieConsent(page);
 
     const currentUrl = page.url();
@@ -199,26 +214,35 @@ async function waitForPageReady(page, options = {}) {
             );
         }
 
-        await page.waitForFunction(() => {
-            const placeholders = Array.from(document.querySelectorAll(
-                "[class*='skeleton' i], [class*='shimmer' i], " +
-                "[class*='placeholder' i]"
-            ));
+        try {
+            await page.waitForFunction(() => {
+                const placeholders = Array.from(document.querySelectorAll(
+                    "[class*='skeleton' i], [class*='shimmer' i], " +
+                    "[class*='placeholder' i]"
+                ));
 
-            return !placeholders.some(element => {
-                const style = window.getComputedStyle(element);
-                return (
-                    style.display !== "none" &&
-                    style.visibility !== "hidden" &&
-                    Number.parseFloat(style.opacity) !== 0 &&
-                    element.getClientRects().length > 0
-                );
+                return !placeholders.some(element => {
+                    const style = window.getComputedStyle(element);
+                    return (
+                        style.display !== "none" &&
+                        style.visibility !== "hidden" &&
+                        Number.parseFloat(style.opacity) !== 0 &&
+                        element.getClientRects().length > 0
+                    );
+                });
+            }, null, {
+                timeout: 45000,
+                polling: 250
             });
-        }, null, {
-            timeout: 45000,
-            polling: 250
-        });
-        console.log("Client dashboard data loaded successfully.");
+            console.log("Client dashboard data loaded successfully.");
+        } catch (error) {
+            if (!isTimeoutError(error)) {
+                throw error;
+            }
+            console.warn(
+                "Dashboard placeholders still visible. Capturing as-is."
+            );
+        }
     }
 
     if (options.waitForStableContent) {
@@ -327,11 +351,8 @@ async function saveScreenshot(page, destination, options = {}) {
     // Create screenshot folder if it does not exist.
     fs.mkdirSync(directory, { recursive: true });
 
-    // The full page readiness check runs before extraction in the crawler.
-    // Keep this guard for screenshots captured by other callers.
-    await page.waitForLoadState("load", {
-        timeout: 30000
-    });
+    // Readiness is handled before extraction; screenshots should not incur a
+    // second long load wait for late fonts, analytics, or other resources.
     await acceptCookieConsent(page);
 
     const scrollPosition = options.resetScrollToTop
