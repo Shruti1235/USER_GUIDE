@@ -39,8 +39,10 @@ async function saveAdminState(
     await waitForPageReady(page, { waitForStableContent: true });
     await closeAdminProductMenuIfOpen(page);
     await site.navigationTracker?.observeNavigation(page);
+    const capturesModal = /modal|upload-invoice|edit-name/i.test(label);
     const pageData = await extractPageData(page, {
-        excludeSelectors: ADMIN_CHROME_SELECTORS
+        excludeSelectors: ADMIN_CHROME_SELECTORS,
+        topmostLayerOnly: capturesModal
     });
     pageData.captureLabel = label;
     pageData.pageInfo.url = page.url();
@@ -59,7 +61,7 @@ async function saveAdminState(
         navigationTracker: site.navigationTracker,
         navigationContext: {
             captureType: "state",
-            interactionType: /modal|upload-invoice|edit-name/i.test(label)
+            interactionType: capturesModal
                 ? "modal"
                 : /dropdown|recipient-selected/i.test(label)
                     ? "dropdown"

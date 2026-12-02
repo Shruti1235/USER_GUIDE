@@ -3,6 +3,58 @@ const { acceptCookieConsent } = require("./cookieConsent");
 async function extractPageData(page, options = {}) {
     await acceptCookieConsent(page);
     return await page.evaluate((evaluationOptions) => {
+        const MODAL_ROOT_SELECTOR = [
+            ".modal.show",
+            ".modal[style*='display: block']",
+            "[role='dialog']:not([aria-hidden='true'])",
+            "[aria-modal='true']",
+            ".swal2-popup",
+            ".ant-modal",
+            ".MuiDialog-root",
+            ".offcanvas.show"
+        ].join(", ");
+
+        function findTopmostModalRoot() {
+            const visibleModals = Array.from(
+                document.querySelectorAll(MODAL_ROOT_SELECTOR)
+            ).filter(element => {
+                const style = window.getComputedStyle(element);
+                const bounds = element.getBoundingClientRect();
+                return (
+                    style.display !== "none" &&
+                    style.visibility !== "hidden" &&
+                    Number(style.opacity) !== 0 &&
+                    bounds.width > 0 &&
+                    bounds.height > 0
+                );
+            });
+
+            visibleModals.sort((left, right) => {
+                const leftZ = Number.parseInt(
+                    window.getComputedStyle(left).zIndex,
+                    10
+                ) || 0;
+                const rightZ = Number.parseInt(
+                    window.getComputedStyle(right).zIndex,
+                    10
+                ) || 0;
+                if (leftZ !== rightZ) {
+                    return rightZ - leftZ;
+                }
+                if (left === right) {
+                    return 0;
+                }
+                return left.compareDocumentPosition(right) &
+                    Node.DOCUMENT_POSITION_FOLLOWING ? 1 : -1;
+            });
+
+            return visibleModals[0] || null;
+        }
+
+        const modalRoot = evaluationOptions?.topmostLayerOnly
+            ? findTopmostModalRoot()
+            : null;
+        const extractionRoot = modalRoot || document;
         const excludedSelectors = Array.isArray(evaluationOptions?.excludeSelectors)
             ? evaluationOptions.excludeSelectors
             : [];
@@ -18,7 +70,7 @@ async function extractPageData(page, options = {}) {
         }
 
         function getVisibleElements(selector) {
-            return Array.from(document.querySelectorAll(selector))
+            return Array.from(extractionRoot.querySelectorAll(selector))
                 .filter(element => !isExcluded(element));
         }
 
@@ -52,40 +104,40 @@ async function extractPageData(page, options = {}) {
         // 2. SEO INFORMATION
         const seo = {
             description:
-                document.querySelector('meta[name="description"]')
+                extractionRoot.querySelector('meta[name="description"]')
                     ?.content || null,
 
             keywords:
-                document.querySelector('meta[name="keywords"]')
+                extractionRoot.querySelector('meta[name="keywords"]')
                     ?.content || null,
 
             author:
-                document.querySelector('meta[name="author"]')
+                extractionRoot.querySelector('meta[name="author"]')
                     ?.content || null,
 
             canonical:
-                document.querySelector('link[rel="canonical"]')
+                extractionRoot.querySelector('link[rel="canonical"]')
                     ?.href || null,
 
             robots:
-                document.querySelector('meta[name="robots"]')
+                extractionRoot.querySelector('meta[name="robots"]')
                     ?.content || null,
 
             openGraph: {
                 title:
-                    document.querySelector('meta[property="og:title"]')
+                    extractionRoot.querySelector('meta[property="og:title"]')
                         ?.content || null,
 
                 description:
-                    document.querySelector('meta[property="og:description"]')
+                    extractionRoot.querySelector('meta[property="og:description"]')
                         ?.content || null,
 
                 image:
-                    document.querySelector('meta[property="og:image"]')
+                    extractionRoot.querySelector('meta[property="og:image"]')
                         ?.content || null,
 
                 url:
-                    document.querySelector('meta[property="og:url"]')
+                    extractionRoot.querySelector('meta[property="og:url"]')
                         ?.content || null
             }
         };
@@ -291,13 +343,17 @@ async function extractPageData(page, options = {}) {
             ".accordion [aria-expanded][aria-controls]"
         ).forEach(trigger => {
             const question = getText(trigger) || trigger.getAttribute("aria-label") || "";
-            const panel = document.getElementById(trigger.getAttribute("aria-controls"));
+            const panelId = trigger.getAttribute("aria-controls");
+            const panel = panelId
+                ? Array.from(extractionRoot.querySelectorAll("[id]"))
+                    .find(element => element.id === panelId)
+                : null;
             const answer = (panel?.textContent || "").replace(/\s+/g, " ").trim();
             if (question) faqs.push({ question, answer });
         });
 
         // 15. PAGE TEXT
-        const pageTextRoot = document.body.cloneNode(true);
+        const pageTextRoot = (modalRoot || document.body).cloneNode(true);
         for (const selector of excludedSelectors) {
             try {
                 pageTextRoot.querySelectorAll(selector)

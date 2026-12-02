@@ -324,8 +324,31 @@ function looksLikeModalTrigger(c, cfg) {
 async function readModal(page) {
     return page.evaluate(sel => {
         const clean = s => (s || "").replace(/\s+/g, " ").trim();
-        const el = Array.from(document.querySelectorAll(sel))
-            .find(e => e.getBoundingClientRect().width > 0);
+        const candidates = Array.from(document.querySelectorAll(sel))
+            .filter(element => {
+                const style = window.getComputedStyle(element);
+                const bounds = element.getBoundingClientRect();
+                return style.display !== "none" &&
+                    style.visibility !== "hidden" &&
+                    Number(style.opacity) !== 0 &&
+                    bounds.width > 0 &&
+                    bounds.height > 0;
+            });
+        candidates.sort((left, right) => {
+            const leftZ = Number.parseInt(
+                window.getComputedStyle(left).zIndex,
+                10
+            ) || 0;
+            const rightZ = Number.parseInt(
+                window.getComputedStyle(right).zIndex,
+                10
+            ) || 0;
+            if (leftZ !== rightZ) return rightZ - leftZ;
+            if (left === right) return 0;
+            return left.compareDocumentPosition(right) &
+                Node.DOCUMENT_POSITION_FOLLOWING ? 1 : -1;
+        });
+        const el = candidates[0];
         if (!el) return null;
         return {
             title: clean(el.querySelector(".modal-title, [class*='title' i], h1, h2, h3, h4, h5")?.innerText),
@@ -372,7 +395,10 @@ function hashText(text) {
 }
 
 async function capture({ page, site, ctx, pageUrl, pageNumber, label, interaction, extra, skipForms }) {
-    const pageData = await extractPageData(page, { excludeSelectors: ["footer", "[role='contentinfo']"] });
+    const pageData = await extractPageData(page, {
+        excludeSelectors: ["footer", "[role='contentinfo']"],
+        topmostLayerOnly: interaction?.type === "modal"
+    });
     // Same visible content as something already saved (e.g. the default tab) → skip.
     const hash = hashText(pageData.pageText);
     if (ctx.seenStates.has(hash)) return null;

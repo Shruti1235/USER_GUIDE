@@ -3,7 +3,6 @@ const path = require("path");
 const {
     normalizeUrl,
     isDownloadUrl,
-    getDataDetailEndpoint,
     isLogoutLink
 } = require("./urlManager");
 const { extractPageData } = require("./dataExtractor");
@@ -15,18 +14,6 @@ const {
 } = require("./screenshot");
 const { savePageOutput } = require("./outputManager");
 const { crawlInteractiveStates } = require("./interactionCrawler");
-const {
-    ADMIN_CHROME_SELECTORS,
-    closeAdminProductMenuIfOpen
-} = require("../sites/admin/adminChrome");
-
-const CLIENT_FILTER_PAGE_PATHS = new Set([
-    "/find-and-nurture",
-    "/procurement-notices",
-    "/sam.gov-leads",
-    "/recompetes"
-]);
-
 const DATA_DETAIL_SIDEBARS = [
     "aside",
     "[role='complementary']",
@@ -53,27 +40,6 @@ const DATA_DETAIL_SIDEBAR_CONTROLS = [
     "[tabindex]:not([tabindex='-1'])"
 ].join(", ");
 
-function isSupportedDataDetailSidebarPage(site, url) {
-    let parsedUrl;
-    try {
-        parsedUrl = new URL(url);
-    } catch {
-        return false;
-    }
-
-    const expectedHost = site.id === "public"
-        ? "www.nlproducts.net"
-        : site.id === "client"
-            ? "asponte-stg.nlproducts.net"
-            : null;
-
-    return (
-        expectedHost !== null &&
-        parsedUrl.hostname === expectedHost &&
-        getDataDetailEndpoint(parsedUrl.href) !== null
-    );
-}
-
 function getSidebarControlLabel(control, index) {
     return (
         control.text ||
@@ -91,9 +57,10 @@ async function crawlDataDetailSidebarStates({
     outputRoot,
     pageUrl,
     pageCount,
-    maxPages
+    maxPages,
+    supportsDataDetailSidebar
 }) {
-    if (!isSupportedDataDetailSidebarPage(site, pageUrl)) {
+    if (!supportsDataDetailSidebar?.(pageUrl)) {
         return pageCount;
     }
 
@@ -337,65 +304,12 @@ async function crawlDataDetailSidebarStates({
     return pageCount;
 }
 
-async function waitForClientFilterPageReady(page, site, pageUrl) {
-    if (site.id !== "client") {
-        return;
-    }
-
-    const pathname = new URL(pageUrl).pathname;
-
-    if (!CLIENT_FILTER_PAGE_PATHS.has(pathname)) {
-        return;
-    }
-
-    console.log("Waiting for Client filter data to finish loading...");
-
-    await page.waitForFunction(() => {
-        const filterContainer = document.querySelector(
-            ".main-section-area.find-nurture " +
-            ".tab-pane.active.show #filter-container"
-        );
-
-        if (!filterContainer) {
-            return false;
-        }
-
-        const rows = Array.from(
-            filterContainer.querySelectorAll(".filter-row")
-        );
-
-        if (rows.length === 0) {
-            return false;
-        }
-
-        const hasVisibleControl = row =>
-            Array.from(
-                row.querySelectorAll(
-                    "input, select, .select2-container"
-                )
-            ).some(control => {
-                const style = window.getComputedStyle(control);
-
-                return (
-                    style.display !== "none" &&
-                    style.visibility !== "hidden" &&
-                    control.getClientRects().length > 0
-                );
-            });
-
-        return rows.every(hasVisibleControl);
-    }, undefined, {
-        timeout: 45000
-    });
-
-    console.log("Client filter data loaded successfully.");
-}
-
 async function crawlWebsite({
     page,
     site,
     crawlerConfig,
-    outputConfig
+    outputConfig,
+    siteHooks = {}
 }) {
     console.log("\n======================================");
     console.log(`STARTING CRAWL: ${site.name}`);
@@ -505,29 +419,23 @@ async function crawlWebsite({
             // Readiness checks below return as soon as page content is ready;
             // avoid an unconditional delay on every page. Data listings use
             // their table-specific readiness condition in waitForPageReady.
-            await waitForPageReady(page, site.id === "admin"
-                ? undefined
-                : {
-                    waitForStableContent: true,
-                    waitForDashboardData:
-                        site.id === "client" &&
-                        /^\/dashboard\/?$/.test(new URL(finalUrl).pathname)
-                });
-            await waitForClientFilterPageReady(page, site, finalUrl);
-            if (site.id === "admin") {
-                await closeAdminProductMenuIfOpen(page);
-            }
+            await waitForPageReady(page, {
+                waitForStableContent: true,
+                waitForDashboardData: Boolean(
+                    siteHooks.waitForDashboardData?.(finalUrl)
+                )
+            });
+            await siteHooks.afterPageReady?.({ page, site, pageUrl: finalUrl });
             await site.navigationTracker?.observeNavigation(page);
 
             // Extract information from the current page.
             console.log("Extracting page information...");
 
-            const pageData = await extractPageData(
-                page,
-                site.id === "admin"
-                    ? { excludeSelectors: ADMIN_CHROME_SELECTORS }
-                    : { excludeSelectors: ["footer", "[role='contentinfo']"] }
-            );
+            await siteHooks.beforeExtract?.({ page, site, pageUrl: finalUrl });
+            const pageData = await extractPageData(page, {
+                excludeSelectors: ["footer", "[role='contentinfo']"],
+                ...(siteHooks.extractOptions || {})
+            });
 
             // Save JSON and prepare the screenshot path.
             const nextPageNumber = pageCount + 1;
@@ -550,7 +458,7 @@ async function crawlWebsite({
                 await saveScreenshot(
                     page,
                     outputPaths.screenshotPath,
-                    { allowFontFallback: site.id !== "admin" }
+                    { allowFontFallback: siteHooks.allowFontFallback !== false }
                 );
 
                 // Extra screenshots only for forms that sit below the fold.
@@ -561,7 +469,7 @@ async function crawlWebsite({
                         {
                             seen: seenFormShots,
                             keyPrefix: new URL(finalUrl).pathname,
-                            allowFontFallback: site.id !== "admin"
+                            allowFontFallback: siteHooks.allowFontFallback !== false
                         }
                     );
                 }
@@ -581,7 +489,9 @@ async function crawlWebsite({
                 outputRoot,
                 pageUrl: finalUrl,
                 pageCount,
-                maxPages
+                maxPages,
+                supportsDataDetailSidebar:
+                    siteHooks.supportsDataDetailSidebar
             });
 
             // Tabs, accordions and modals for every site except those in

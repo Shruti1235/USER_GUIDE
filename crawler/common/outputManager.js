@@ -48,6 +48,14 @@ function getFriendlyPageTitle(siteId, pageData, fallbackTitle) {
         return "B2B Clients";
     }
 
+    const captureLabel = String(pageData.captureLabel || "").toLowerCase();
+    if (captureLabel === "downloads-client-results") {
+        return "In Progress";
+    }
+    if (captureLabel === "notifications") {
+        return "Notifications All";
+    }
+
     const requestName = ADMIN_REQUEST_PAGE_NAMES.get(pathname);
     if (!requestName) {
         return fallbackTitle;

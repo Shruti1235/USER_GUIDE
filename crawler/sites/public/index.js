@@ -7,6 +7,7 @@ const {
 const { createBrowser } = require("../../common/browserManager");
 const { crawlWebsite } = require("../../common/crawlerEngine");
 const { createNavigationTracker } = require("../../navigationTracker");
+const { publicCrawlHooks } = require("./crawlHooks");
 
 async function runPublicCrawler() {
     const config = loadConfig();
@@ -42,7 +43,8 @@ async function runPublicCrawler() {
             page: browserData.page,
             site,
             crawlerConfig: config.crawler,
-            outputConfig: config.output
+            outputConfig: config.output,
+            siteHooks: publicCrawlHooks
         });
 
     } finally {

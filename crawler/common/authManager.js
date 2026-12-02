@@ -1,9 +1,9 @@
-
 const path = require("path");
 
 const { extractPageData } = require("./dataExtractor");
-const { saveScreenshot, waitForPageReady } = require("./screenshot");
+const { saveScreenshot } = require("./screenshot");
 const { savePageOutput } = require("./outputManager");
+const { runPasswordRecoveryWorkflow } = require("./passwordRecoveryWorkflow");
 
 async function capturePasswordRecoveryPage(
     page,
@@ -11,82 +11,12 @@ async function capturePasswordRecoveryPage(
     crawlerConfig,
     outputConfig
 ) {
-    const recoveryHref = await page.locator("a[href]").evaluateAll(anchors => {
-        const recoveryLink = anchors.find(anchor =>
-            /forgot|reset[\s_-]*(?:password|credentials)/i.test([
-                anchor.innerText,
-                anchor.getAttribute("aria-label"),
-                anchor.title,
-                anchor.href
-            ].filter(Boolean).join(" "))
-        );
-        return recoveryLink?.href || null;
-    });
-
-    if (!recoveryHref) {
-        return false;
-    }
-
-    const loginUrl = page.url();
-    console.log(`${site.name}: Capturing password recovery page...`);
-
-    try {
-        await page.goto(recoveryHref, {
-            waitUntil: crawlerConfig.waitUntil,
-            timeout: crawlerConfig.timeout
-        });
-        await waitForPageReady(page, { waitForStableContent: true });
-
-        const pageData = await extractPageData(page);
-        const savedUrl = new URL(page.url());
-        for (const parameter of [
-            "tab_id", "client_data", "session_code", "execution",
-            "code", "state"
-        ]) {
-            savedUrl.searchParams.delete(parameter);
-        }
-        pageData.pageInfo.url = savedUrl.href;
-        pageData.captureLabel = "forgot-password";
-
-        const outputRoot = path.resolve(
-            process.cwd(),
-            outputConfig.folder || "output"
-        );
-        const outputPaths = savePageOutput({
-            outputRoot,
-            siteId: site.id,
-            pageNumber: 0,
-            pageData,
-            outputFolder: "login",
-            saveJson: outputConfig.saveIndividualJson,
-            screenshotsEnabled: outputConfig.saveScreenshots,
-            navigationTracker: site.navigationTracker,
-            navigationContext: {
-                captureType: "page",
-                navigationType: "password-recovery",
-                navigationMethod: "crawler-discovered-link"
-            }
-        });
-
-        if (outputConfig.saveScreenshots) {
-            await saveScreenshot(page, outputPaths.screenshotPath, {
-                allowFontFallback: true
-            });
-        }
-        return true;
-    } catch (error) {
-        const message = error?.message || String(error);
-        console.warn(
-            `${site.name}: Could not capture password recovery page: ${message}`
-        );
-        return false;
-    } finally {
-        await page.goto(loginUrl, {
-            waitUntil: crawlerConfig.waitUntil,
-            timeout: crawlerConfig.timeout
-        });
-        await waitForPageReady(page);
-    }
+    return runPasswordRecoveryWorkflow(
+        page,
+        site,
+        crawlerConfig,
+        outputConfig
+    );
 }
 
 async function captureLoginPage(page, site, outputConfig) {
