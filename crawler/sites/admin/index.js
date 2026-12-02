@@ -36,9 +36,8 @@ async function saveAdminState(
     folderName,
     navigationContext = {}
 ) {
-    await waitForPageReady(page);
+    await waitForPageReady(page, { waitForStableContent: true });
     await closeAdminProductMenuIfOpen(page);
-    await page.waitForTimeout(crawlerConfig.waitTime || 0);
     await site.navigationTracker?.observeNavigation(page);
     const pageData = await extractPageData(page, {
         excludeSelectors: ADMIN_CHROME_SELECTORS
@@ -86,15 +85,6 @@ async function openSafeDropdown(page, label) {
 }
 
 async function crawlAdminUrl(page, site, crawlerConfig, outputConfig, url, label) {
-    const pathname = new URL(url).pathname.toLowerCase();
-    if (
-        /(^|\/)(analytics|virtual-assistant-manager)(\/|$)/.test(pathname) ||
-        /(^|\/)(logout|log-out|signout|sign-out|logoff)(\/|$)/.test(pathname)
-    ) {
-        console.log(`Skipping excluded Admin page: ${url}`);
-        return;
-    }
-
     site.navigationTracker?.recordNavigation({
         fromUrl: page.url(),
         toUrl: url,
@@ -109,7 +99,7 @@ async function crawlAdminUrl(page, site, crawlerConfig, outputConfig, url, label
         waitUntil: crawlerConfig.waitUntil,
         timeout: crawlerConfig.timeout
     });
-    await waitForPageReady(page);
+    await waitForPageReady(page, { waitForStableContent: true });
     await saveAdminState(page, site, crawlerConfig, outputConfig, label);
 }
 
@@ -622,7 +612,11 @@ async function clickPlusAndWait(page, timeout) {
     ]);
 
     if (!plusButton) {
-        throw new Error("User Administration: Could not find the Plus button.");
+        console.warn(
+            `Admin add form not available on ${page.url()}; ` +
+            "continuing with the next request page."
+        );
+        return false;
     }
 
     await page.waitForFunction(({ url, fieldCount }) => {
@@ -654,25 +648,8 @@ async function clickPlusAndWait(page, timeout) {
         );
     }, { url: previousUrl, fieldCount: previousFieldCount }, { timeout });
 
-    await waitForPageReady(page);
-    await page.waitForLoadState("networkidle", { timeout });
-    await page.waitForFunction(() => {
-        const loadingIndicators = document.querySelectorAll(
-            "[aria-busy='true'], [role='progressbar'], " +
-            "[class*='spinner' i], [class*='loading' i], " +
-            "[class*='loader' i], .fa-spin"
-        );
-
-        return !Array.from(loadingIndicators).some(element => {
-            const style = window.getComputedStyle(element);
-            return (
-                style.display !== "none" &&
-                style.visibility !== "hidden" &&
-                Number.parseFloat(style.opacity) !== 0 &&
-                element.getClientRects().length > 0
-            );
-        });
-    }, undefined, { timeout });
+    await waitForPageReady(page, { waitForStableContent: true });
+    return true;
 }
 
 async function selectAvailableIndustry(page, timeout) {
@@ -939,7 +916,9 @@ async function crawlAdminWorkflows(page, site, crawlerConfig, outputConfig) {
     );
     for (const [route, label] of ADMIN_REQUEST_PAGES) {
         await crawlAdminUrl(page, site, crawlerConfig, outputConfig, base + route, label);
-        await clickPlusAndWait(page, crawlerConfig.timeout);
+        if (!await clickPlusAndWait(page, crawlerConfig.timeout)) {
+            continue;
+        }
         await saveAdminState(
             page,
             site,

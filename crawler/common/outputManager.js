@@ -10,6 +10,56 @@ function slugify(text) {
         .slice(0, 80) || "untitled";
 }
 
+const ADMIN_REQUEST_PAGE_NAMES = new Map([
+    ["/affiliate-requests", "Affiliate Requests"],
+    ["/demo-requests", "Demo Requests"],
+    ["/collaboration-requests", "Collaboration Requests"],
+    ["/contact-request", "Contact Requests"],
+    ["/user-feedback-requests", "User Feedback Requests"]
+]);
+
+const ADMIN_CAPTURE_NAMES = new Map([
+    ["general-information", "General information"],
+    ["point-of-contact", "Point of contact"],
+    ["business-overview", "Business overview"],
+    ["company-details", "Company details"]
+]);
+
+function getFriendlyPageTitle(siteId, pageData, fallbackTitle) {
+    if (siteId !== "admin") {
+        return fallbackTitle;
+    }
+
+    const captureName = ADMIN_CAPTURE_NAMES.get(
+        String(pageData.captureLabel || "").toLowerCase()
+    );
+    if (captureName) {
+        return captureName;
+    }
+
+    let pathname = "";
+    try {
+        pathname = new URL(pageData.pageInfo?.url).pathname.toLowerCase();
+    } catch {
+        return fallbackTitle;
+    }
+
+    if (pathname === "/accounts-home") {
+        return "B2B Clients";
+    }
+
+    const requestName = ADMIN_REQUEST_PAGE_NAMES.get(pathname);
+    if (!requestName) {
+        return fallbackTitle;
+    }
+
+    if (/-plus-form$/i.test(pageData.captureLabel || "")) {
+        return `Add ${requestName.replace(/s$/, "")}`;
+    }
+
+    return requestName;
+}
+
 function createPageFolder(
     outputRoot,
     siteId,
@@ -67,11 +117,16 @@ function savePageOutput({
     navigationTracker,
     navigationContext
 }) {
-    const pageTitle =
+    const requestedTitle =
         pageData.captureLabel ||
         folderName ||
         pageData.pageInfo?.title ||
         `page-${pageNumber}`;
+    const pageTitle = getFriendlyPageTitle(
+        siteId,
+        pageData,
+        requestedTitle
+    );
 
     const pageFolder = createPageFolder(
         outputRoot,

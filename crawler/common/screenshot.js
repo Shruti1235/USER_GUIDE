@@ -256,7 +256,9 @@ async function waitForPageReady(page, options = {}) {
                 const text = body.innerText.trim();
                 const loading = Array.from(document.querySelectorAll(
                     "[aria-busy='true'], [role='progressbar'], " +
-                    ".page-skeleton, .main-loader"
+                    ".page-skeleton, .main-loader, " +
+                    "[class*='spinner' i], [class*='loading' i], " +
+                    "[class*='loader' i], .fa-spin"
                 )).some(element => {
                     const style = window.getComputedStyle(element);
                     return (
@@ -276,7 +278,7 @@ async function waitForPageReady(page, options = {}) {
 
                 return now - previous.since >= 1000;
             }, null, {
-                timeout: 10000,
+                timeout: options.stableContentTimeout || 45000,
                 polling: 250
             });
         } catch (error) {
@@ -498,31 +500,24 @@ async function captureFormScreenshots(page, screenshotPath, options = {}) {
         const locator = page.locator(`[data-crawler-form="${form.id}"]`);
 
         try {
-            if (state.tall) {
-                // Taller than the viewport: capture the whole form element.
-                await captureScreenshot(locator, {
-                    path: destination,
-                    animations: "disabled"
-                }, options);
-                handled.add(form.id);
-            } else {
-                await locator.evaluate(element => element.scrollIntoView({
-                    block: "center",
-                    inline: "nearest"
-                }));
-                await page.waitForTimeout(300);
-                await captureScreenshot(page, {
-                    path: destination,
-                    fullPage: false,
-                    animations: "disabled"
-                }, options);
-                handled.add(form.id);
+            // Always capture the page viewport so the form retains its page
+            // context. Tall forms are aligned to the top of the viewport.
+            await locator.evaluate((element, tall) => element.scrollIntoView({
+                block: tall ? "start" : "center",
+                inline: "nearest"
+            }), state.tall);
+            await page.waitForTimeout(300);
+            await captureScreenshot(page, {
+                path: destination,
+                fullPage: false,
+                animations: "disabled"
+            }, options);
+            handled.add(form.id);
 
-                // Any other pending form now fully visible shares this screenshot.
-                for (const other of pending) {
-                    if (!handled.has(other.id) && (await measure(other)).inView) {
-                        handled.add(other.id);
-                    }
+            // Other forms in the viewport are covered by this same screenshot.
+            for (const other of pending) {
+                if (!handled.has(other.id) && (await measure(other)).inView) {
+                    handled.add(other.id);
                 }
             }
             saved.push(fileName);

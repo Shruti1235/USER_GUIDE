@@ -1,9 +1,93 @@
 
-const fs = require("fs");
 const path = require("path");
 
 const { extractPageData } = require("./dataExtractor");
-const { saveScreenshot } = require("./screenshot");
+const { saveScreenshot, waitForPageReady } = require("./screenshot");
+const { savePageOutput } = require("./outputManager");
+
+async function capturePasswordRecoveryPage(
+    page,
+    site,
+    crawlerConfig,
+    outputConfig
+) {
+    const recoveryHref = await page.locator("a[href]").evaluateAll(anchors => {
+        const recoveryLink = anchors.find(anchor =>
+            /forgot|reset[\s_-]*(?:password|credentials)/i.test([
+                anchor.innerText,
+                anchor.getAttribute("aria-label"),
+                anchor.title,
+                anchor.href
+            ].filter(Boolean).join(" "))
+        );
+        return recoveryLink?.href || null;
+    });
+
+    if (!recoveryHref) {
+        return false;
+    }
+
+    const loginUrl = page.url();
+    console.log(`${site.name}: Capturing password recovery page...`);
+
+    try {
+        await page.goto(recoveryHref, {
+            waitUntil: crawlerConfig.waitUntil,
+            timeout: crawlerConfig.timeout
+        });
+        await waitForPageReady(page, { waitForStableContent: true });
+
+        const pageData = await extractPageData(page);
+        const savedUrl = new URL(page.url());
+        for (const parameter of [
+            "tab_id", "client_data", "session_code", "execution",
+            "code", "state"
+        ]) {
+            savedUrl.searchParams.delete(parameter);
+        }
+        pageData.pageInfo.url = savedUrl.href;
+        pageData.captureLabel = "forgot-password";
+
+        const outputRoot = path.resolve(
+            process.cwd(),
+            outputConfig.folder || "output"
+        );
+        const outputPaths = savePageOutput({
+            outputRoot,
+            siteId: site.id,
+            pageNumber: 0,
+            pageData,
+            outputFolder: "login",
+            saveJson: outputConfig.saveIndividualJson,
+            screenshotsEnabled: outputConfig.saveScreenshots,
+            navigationTracker: site.navigationTracker,
+            navigationContext: {
+                captureType: "page",
+                navigationType: "password-recovery",
+                navigationMethod: "crawler-discovered-link"
+            }
+        });
+
+        if (outputConfig.saveScreenshots) {
+            await saveScreenshot(page, outputPaths.screenshotPath, {
+                allowFontFallback: true
+            });
+        }
+        return true;
+    } catch (error) {
+        const message = error?.message || String(error);
+        console.warn(
+            `${site.name}: Could not capture password recovery page: ${message}`
+        );
+        return false;
+    } finally {
+        await page.goto(loginUrl, {
+            waitUntil: crawlerConfig.waitUntil,
+            timeout: crawlerConfig.timeout
+        });
+        await waitForPageReady(page);
+    }
+}
 
 async function captureLoginPage(page, site, outputConfig) {
     console.log(`${site.name}: Capturing login page...`);
@@ -13,50 +97,30 @@ async function captureLoginPage(page, site, outputConfig) {
         outputConfig.folder || "output"
     );
 
-    const loginFolder = path.join(
-        outputRoot,
-        site.id,
-        "login-page"
-    );
-
-    fs.mkdirSync(loginFolder, { recursive: true });
-
     // Extract login page information
     await site.navigationTracker?.observeNavigation(page);
     const pageData = await extractPageData(page);
 
     pageData.pageInfo.url = page.url();
-    const jsonPath = outputConfig.saveIndividualJson
-        ? path.join(loginFolder, "login-page.json")
-        : null;
-    const screenshotPath = path.join(loginFolder, "screenshot.png");
-
-    site.navigationTracker?.recordPage(pageData, {
-        pageFolder: loginFolder,
-        jsonPath,
-        screenshotPath: outputConfig.saveScreenshots
-            ? screenshotPath
-            : null
-    }, {
-        captureType: "page",
-        navigationType: "authentication",
-        navigationMethod: "page.goto"
+    pageData.captureLabel = "login";
+    const outputPaths = savePageOutput({
+        outputRoot,
+        siteId: site.id,
+        pageNumber: 1,
+        pageData,
+        outputFolder: "login",
+        saveJson: outputConfig.saveIndividualJson,
+        screenshotsEnabled: outputConfig.saveScreenshots,
+        navigationTracker: site.navigationTracker,
+        navigationContext: {
+            captureType: "page",
+            navigationType: "authentication",
+            navigationMethod: "page.goto"
+        }
     });
 
-    // Save login page JSON
-    if (outputConfig.saveIndividualJson) {
-        fs.writeFileSync(
-            jsonPath,
-            JSON.stringify(pageData, null, 2),
-            "utf8"
-        );
-
-        console.log(`Login page JSON saved: ${jsonPath}`);
-    }
-
-    // Save login page screenshot
     if (outputConfig.saveScreenshots) {
-        await saveScreenshot(page, screenshotPath);
+        await saveScreenshot(page, outputPaths.screenshotPath);
     }
 }
 
@@ -96,6 +160,12 @@ async function loginWebsite(page, site, crawlerConfig, outputConfig) {
 
     // Capture login page before entering credentials
     await captureLoginPage(page, site, outputConfig);
+    await capturePasswordRecoveryPage(
+        page,
+        site,
+        crawlerConfig,
+        outputConfig
+    );
 
     const initialUrl = page.url();
 
@@ -152,5 +222,6 @@ async function loginWebsite(page, site, crawlerConfig, outputConfig) {
 }
 
 module.exports = {
-    loginWebsite
+    loginWebsite,
+    capturePasswordRecoveryPage
 };

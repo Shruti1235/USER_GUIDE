@@ -27,18 +27,6 @@ function normalizeUrl(url, site, crawlerConfig) {
             parsedUrl.searchParams.delete(parameter);
         }
 
-        const pathSegments = parsedUrl.pathname
-            .split("/")
-            .filter(Boolean);
-
-        if (
-            pathSegments.length === 4 &&
-            pathSegments[0].toLowerCase() === "data" &&
-            pathSegments[1].toLowerCase() === "wage-determination"
-        ) {
-            parsedUrl.pathname = `/${pathSegments.slice(0, 3).join("/")}`;
-        }
-
         // Remove trailing slash except for homepage.
         if (parsedUrl.pathname !== "/") {
             parsedUrl.pathname = parsedUrl.pathname.replace(/\/+$/, "");

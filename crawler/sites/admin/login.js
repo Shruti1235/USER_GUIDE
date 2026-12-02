@@ -4,6 +4,9 @@ const { extractPageData } = require("../../common/dataExtractor");
 const { saveScreenshot, waitForPageReady } = require("../../common/screenshot");
 const { savePageOutput } = require("../../common/outputManager");
 const {
+    capturePasswordRecoveryPage
+} = require("../../common/authManager");
+const {
     ADMIN_CHROME_SELECTORS,
     closeAdminProductMenuIfOpen
 } = require("./adminChrome");
@@ -118,6 +121,12 @@ async function loginAdmin(page, site, crawlerConfig, outputConfig) {
         observedOnly: true
     });
     await saveAdminPage(page, site, outputConfig, "login");
+    await capturePasswordRecoveryPage(
+        page,
+        site,
+        crawlerConfig,
+        outputConfig
+    );
 
     const auth = site.auth;
     await page.locator(auth.usernameSelector).waitFor({

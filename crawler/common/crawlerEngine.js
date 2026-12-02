@@ -4,10 +4,7 @@ const {
     normalizeUrl,
     isDownloadUrl,
     getDataDetailEndpoint,
-    getClientIdDetailEndpoint,
-    isWageDeterminationDetailUrl,
-    isLogoutLink,
-    isLoginLink
+    isLogoutLink
 } = require("./urlManager");
 const { extractPageData } = require("./dataExtractor");
 const {
@@ -435,31 +432,6 @@ async function crawlWebsite({
     // URLs already visited.
     const visitedUrls = new Set();
 
-    // Keep at most one queued or successfully crawled detail page per endpoint.
-    const crawledDetailEndpoints = new Set();
-    const queuedDetailEndpoints = new Map();
-    const startDetailEndpoint = getDataDetailEndpoint(startUrl);
-    const crawledClientIdEndpoints = new Set();
-    const queuedClientIdEndpoints = new Map();
-    const startClientIdEndpoint = site.id === "client"
-        ? getClientIdDetailEndpoint(startUrl)
-        : null;
-    // Wage determinations share one detail-page allowance across all IDs.
-    let crawledWageDeterminationDetail = false;
-    let queuedWageDeterminationDetailUrl = null;
-
-    if (startDetailEndpoint) {
-        queuedDetailEndpoints.set(startDetailEndpoint, startUrl);
-    }
-
-    if (startClientIdEndpoint) {
-        queuedClientIdEndpoints.set(startClientIdEndpoint, startUrl);
-    }
-
-    if (isWageDeterminationDetailUrl(startUrl)) {
-        queuedWageDeterminationDetailUrl = startUrl;
-    }
-
     let pageCount = 0;
     const failedPages = [];
 
@@ -492,13 +464,6 @@ async function crawlWebsite({
 
         // Mark the URL as visited.
         visitedUrls.add(currentUrl);
-
-        const currentDetailEndpoint = getDataDetailEndpoint(currentUrl);
-        const currentClientIdEndpoint = site.id === "client"
-            ? getClientIdDetailEndpoint(currentUrl)
-            : null;
-        const currentIsWageDeterminationDetail =
-            isWageDeterminationDetailUrl(currentUrl);
 
         console.log("\n--------------------------------------");
         console.log(`Crawling page: ${currentUrl}`);
@@ -604,28 +569,6 @@ async function crawlWebsite({
 
             pageCount++;
 
-            const successfulDetailEndpoint =
-                getDataDetailEndpoint(finalUrl) || currentDetailEndpoint;
-
-            if (successfulDetailEndpoint) {
-                crawledDetailEndpoints.add(successfulDetailEndpoint);
-            }
-
-            const successfulClientIdEndpoint = site.id === "client"
-                ? (
-                    getClientIdDetailEndpoint(finalUrl) ||
-                    currentClientIdEndpoint
-                )
-                : null;
-
-            if (successfulClientIdEndpoint) {
-                crawledClientIdEndpoints.add(successfulClientIdEndpoint);
-            }
-
-            if (isWageDeterminationDetailUrl(finalUrl)) {
-                crawledWageDeterminationDetail = true;
-            }
-
             console.log(
                 `${site.name}: Page ${pageCount} saved successfully.`
             );
@@ -676,52 +619,6 @@ async function crawlWebsite({
             );
 
             for (const link of links) {
-                if (site.id === "admin") {
-                    const lowerHref = String(link.href || "").toLowerCase();
-                    const lowerText = String(link.text || "").toLowerCase();
-                    const urlPath = (() => {
-                        try {
-                            return new URL(link.href).pathname.toLowerCase();
-                        } catch {
-                            return "";
-                        }
-                    })();
-
-                    if (
-                        lowerText.includes("b2c") ||
-                        lowerHref.includes("logout") ||
-                        /(?:\/|=)(?:analytics|virtual-assistant-manager)(?:\/|$|\?|#)/i.test(lowerHref)
-                    ) {
-                        continue;
-                    }
-
-                    if ([
-                        "/data-dashboard",
-                        "/schedule",
-                        "/queue-manager",
-                        "/email-viewer",
-                        "/grid-management",
-                        "/marketing-accelerator",
-                        "/small-business-data",
-                        "/resource-center",
-                        "/blogs"
-                    ].includes(urlPath)) {
-                        continue;
-                    }
-
-                    if (
-                        urlPath.endsWith("/logout") ||
-                        lowerText.includes("logout")
-                    ) {
-                        continue;
-                    }
-                }
-
-                // Public-site login links must not enter the crawl queue.
-                if (site.id === "public" && isLoginLink(link)) {
-                    continue;
-                }
-
                 // Ignore logout links.
                 if (isLogoutLink(link)) {
                     continue;
@@ -763,44 +660,6 @@ async function crawlWebsite({
                     });
                 }
 
-                const detailEndpoint =
-                    getDataDetailEndpoint(normalizedLink);
-                const clientIdEndpoint = site.id === "client"
-                    ? getClientIdDetailEndpoint(normalizedLink)
-                    : null;
-                const isWageDeterminationDetail =
-                    isWageDeterminationDetailUrl(normalizedLink);
-
-                if (
-                    clientIdEndpoint &&
-                    (
-                        crawledClientIdEndpoints.has(clientIdEndpoint) ||
-                        queuedClientIdEndpoints.has(clientIdEndpoint)
-                    )
-                ) {
-                    continue;
-                }
-
-                if (
-                    isWageDeterminationDetail &&
-                    (
-                        crawledWageDeterminationDetail ||
-                        queuedWageDeterminationDetailUrl !== null
-                    )
-                ) {
-                    continue;
-                }
-
-                if (
-                    detailEndpoint &&
-                    (
-                        crawledDetailEndpoints.has(detailEndpoint) ||
-                        queuedDetailEndpoints.has(detailEndpoint)
-                    )
-                ) {
-                    continue;
-                }
-
                 // Never add the login page to the crawl queue.
                 if (loginUrl && normalizedLink === loginUrl) {
                     continue;
@@ -818,23 +677,6 @@ async function crawlWebsite({
                 queue.push(normalizedLink);
                 queuedUrls.add(normalizedLink);
 
-                if (detailEndpoint) {
-                    queuedDetailEndpoints.set(
-                        detailEndpoint,
-                        normalizedLink
-                    );
-                }
-
-                if (clientIdEndpoint) {
-                    queuedClientIdEndpoints.set(
-                        clientIdEndpoint,
-                        normalizedLink
-                    );
-                }
-
-                if (isWageDeterminationDetail) {
-                    queuedWageDeterminationDetailUrl = normalizedLink;
-                }
             }
 
             console.log(`New links in queue: ${queue.length}`);
@@ -862,31 +704,6 @@ async function crawlWebsite({
                     `continuing with the next page: ${message}`
                 );
                 failedPages.push({ url: currentUrl, message });
-            }
-        } finally {
-            if (currentDetailEndpoint) {
-                const queuedUrl =
-                    queuedDetailEndpoints.get(currentDetailEndpoint);
-
-                if (queuedUrl === currentUrl) {
-                    queuedDetailEndpoints.delete(currentDetailEndpoint);
-                }
-            }
-
-            if (currentClientIdEndpoint) {
-                const queuedUrl =
-                    queuedClientIdEndpoints.get(currentClientIdEndpoint);
-
-                if (queuedUrl === currentUrl) {
-                    queuedClientIdEndpoints.delete(currentClientIdEndpoint);
-                }
-            }
-
-            if (
-                currentIsWageDeterminationDetail &&
-                queuedWageDeterminationDetailUrl === currentUrl
-            ) {
-                queuedWageDeterminationDetailUrl = null;
             }
         }
 
