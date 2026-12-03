@@ -440,12 +440,22 @@ async function capture({ page, site, ctx, pageUrl, pageNumber, label, interactio
 
 async function crawlInteractiveStates({
     page, site, crawlerConfig, outputConfig, outputRoot,
-    pageUrl, pageCount, maxPages, seenGlobal, seenForms, basePageText
+    pageUrl, pageCount, maxPages, seenGlobal, seenForms, basePageText,
+    shouldSkipInteraction
 }) {
     const cfg = { ...DEFAULTS, ...(crawlerConfig.interactions || {}) };
     DETECT_TAB_GROUPS = cfg.detectTabLikeGroups !== false;
     const result = { pageCount, links: [] };
     if (!cfg.enabled || cfg.excludeSites.includes(site.id)) return result;
+
+    const isDeniedControl = (kind, control) =>
+        isDenied(control.label, cfg) ||
+        shouldSkipInteraction?.({
+            pageUrl,
+            kind,
+            label: control.label,
+            tag: control.tag
+        }) === true;
 
     const denySource = cfg.denyLabels.map(w => `\\b${w}\\b`).join("|");
     const actionSource = [...cfg.modalTriggerKeywords, "edit"].map(w => `\\b${w}\\b`).join("|");
@@ -503,7 +513,7 @@ async function crawlInteractiveStates({
         while (budgetLeft() && guard++ < 60) {
             const candidates = await listCandidates(page, selector, kind, false, denySource, actionSource);
             const next = candidates.find(c =>
-                c.label && !isDenied(c.label, cfg) && claim(kind, c));
+                c.label && !isDeniedControl(kind, c) && claim(kind, c));
             if (!next) break;
 
             const control = page.locator(selector).nth(next.index);
@@ -548,7 +558,7 @@ async function crawlInteractiveStates({
     // ---------- MODALS ----------
     if (cfg.modals) {
         const candidates = (await listCandidates(page, MODAL_TRIGGER_SELECTOR, "modal"))
-            .filter(c => c.label && !isDenied(c.label, cfg) && looksLikeModalTrigger(c, cfg));
+            .filter(c => c.label && !isDeniedControl("modal", c) && looksLikeModalTrigger(c, cfg));
 
         for (const c of candidates) {
             if (!budgetLeft()) break;

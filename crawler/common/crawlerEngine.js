@@ -440,38 +440,52 @@ async function crawlWebsite({
             // Save JSON and prepare the screenshot path.
             const nextPageNumber = pageCount + 1;
 
-            const outputPaths = savePageOutput({
-                outputRoot,
-                siteId: site.id,
-                pageNumber: nextPageNumber,
-                pageData,
-                screenshotsEnabled: outputConfig.saveScreenshots,
-                navigationTracker: site.navigationTracker,
-                navigationContext: {
-                    captureType: "page",
-                    requestedUrl: currentUrl
-                }
-            });
-
-            // Save viewport screenshot.
-            if (outputConfig.saveScreenshots) {
-                await saveScreenshot(
-                    page,
-                    outputPaths.screenshotPath,
-                    { allowFontFallback: siteHooks.allowFontFallback !== false }
+            const skipPageCapture = Boolean(
+                siteHooks.skipPageCapture?.({
+                    site,
+                    pageUrl: finalUrl,
+                    pageData
+                })
+            );
+            if (skipPageCapture) {
+                console.log(
+                    `${site.name}: Default capture skipped because the ` +
+                    "site workflow saved this page."
                 );
+            } else {
+                const outputPaths = savePageOutput({
+                    outputRoot,
+                    siteId: site.id,
+                    pageNumber: nextPageNumber,
+                    pageData,
+                    screenshotsEnabled: outputConfig.saveScreenshots,
+                    navigationTracker: site.navigationTracker,
+                    navigationContext: {
+                        captureType: "page",
+                        requestedUrl: currentUrl
+                    }
+                });
 
-                // Extra screenshots only for forms that sit below the fold.
-                if (shouldCaptureFormScreenshots(outputConfig, site)) {
-                    await captureFormScreenshots(
+                // Save viewport screenshot.
+                if (outputConfig.saveScreenshots) {
+                    await saveScreenshot(
                         page,
                         outputPaths.screenshotPath,
-                        {
-                            seen: seenFormShots,
-                            keyPrefix: new URL(finalUrl).pathname,
-                            allowFontFallback: siteHooks.allowFontFallback !== false
-                        }
+                        { allowFontFallback: siteHooks.allowFontFallback !== false }
                     );
+
+                    // Extra screenshots only for forms that sit below the fold.
+                    if (shouldCaptureFormScreenshots(outputConfig, site)) {
+                        await captureFormScreenshots(
+                            page,
+                            outputPaths.screenshotPath,
+                            {
+                                seen: seenFormShots,
+                                keyPrefix: new URL(finalUrl).pathname,
+                                allowFontFallback: siteHooks.allowFontFallback !== false
+                            }
+                        );
+                    }
                 }
             }
 
@@ -497,7 +511,11 @@ async function crawlWebsite({
             // Tabs, accordions and modals for every site except those in
             // crawler.interactions.excludeSites (admin has its own custom logic).
             let interactionLinks = [];
-            {
+            if (!siteHooks.skipInteractiveCrawl?.({
+                site,
+                pageUrl: finalUrl,
+                pageData
+            })) {
                 const interactions = await crawlInteractiveStates({
                     page,
                     site,
@@ -509,7 +527,8 @@ async function crawlWebsite({
                     maxPages,
                     seenGlobal: seenInteractionControls,
                     seenForms: seenFormShots,
-                    basePageText: pageData.pageText
+                    basePageText: pageData.pageText,
+                    shouldSkipInteraction: siteHooks.shouldSkipInteraction
                 });
                 pageCount = interactions.pageCount;
                 interactionLinks = interactions.links;
@@ -579,6 +598,16 @@ async function crawlWebsite({
                 if (
                     visitedUrls.has(normalizedLink) ||
                     queuedUrls.has(normalizedLink)
+                ) {
+                    continue;
+                }
+
+                if (
+                    siteHooks.shouldCrawlUrl &&
+                    !siteHooks.shouldCrawlUrl(normalizedLink, {
+                        site,
+                        fromUrl: finalUrl
+                    })
                 ) {
                     continue;
                 }

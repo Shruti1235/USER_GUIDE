@@ -1,4 +1,5 @@
 
+const path = require("path");
 const {
     loadConfig,
     resolveWebsiteConfig
@@ -21,6 +22,13 @@ async function runPublicCrawler() {
     }
 
     const site = resolveWebsiteConfig(publicSite);
+    site.publicOutputConfig = {
+        outputRoot: path.resolve(
+            process.cwd(),
+            config.output.folder || "output"
+        ),
+        saveScreenshots: config.output.saveScreenshots !== false
+    };
     site.navigationTracker = createNavigationTracker(
         site.id,
         config.output.folder,
@@ -33,7 +41,11 @@ async function runPublicCrawler() {
         console.log("\n========== PUBLIC CRAWLER ==========");
 
         const browserData = await createBrowser(
-            config.browser,
+            {
+                ...config.browser,
+                width: 1900,
+                height: 930
+            },
             site.parsedStartUrl.origin
         );
 

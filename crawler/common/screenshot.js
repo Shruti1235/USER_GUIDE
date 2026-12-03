@@ -43,7 +43,7 @@ const DEFAULT_REDACTION_SELECTORS = [
         "[class*='api-key' i]"
 ];
 
-function getScreenshotRedaction(page) {
+async function getScreenshotRedaction(page) {
     const setting = process.env.CRAWLER_SCREENSHOT_REDACTION;
     let enabled = true;
 
@@ -68,10 +68,23 @@ function getScreenshotRedaction(page) {
         process.env.CRAWLER_SCREENSHOT_REDACTION_SELECTORS || ""
     ).split(",").map(selector => selector.trim()).filter(Boolean);
 
-    const masks = [
+    const masks = [];
+    for (const selector of [
         ...DEFAULT_REDACTION_SELECTORS,
         ...configuredSelectors
-    ].map(selector => page.locator(selector));
+    ]) {
+        const locator = page.locator(selector);
+        const count = await locator.count();
+        for (let index = 0; index < count; index++) {
+            const field = locator.nth(index);
+            const shouldMask = await field.evaluate(element =>
+                element.tagName.toLowerCase() !== "input" || Boolean(element.value)
+            );
+            if (shouldMask) {
+                masks.push(field);
+            }
+        }
+    }
 
     masks.push(page.getByText(
         /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i
@@ -297,7 +310,7 @@ async function captureScreenshot(target, screenshotOptions, options = {}) {
     const page = typeof target.url === "function"
         ? target
         : target.page();
-    const redaction = getScreenshotRedaction(page);
+    const redaction = await getScreenshotRedaction(page);
     const captureOptions = {
         ...screenshotOptions,
         ...redaction,

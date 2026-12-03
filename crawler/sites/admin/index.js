@@ -27,6 +27,22 @@ const ADMIN_REQUEST_PAGES = [
 
 let adminOutputPageNumber = 1;
 
+function getAdminOutputLabel(label) {
+    const parentLabels = [
+        "invoices-and-payment",
+        "user-profile",
+        "downloads",
+        "customer-contract-modal"
+    ];
+    const normalizedLabel = String(label || "");
+    const parentLabel = parentLabels.find(parent =>
+        normalizedLabel.toLowerCase().startsWith(`${parent}-`)
+    );
+    return parentLabel
+        ? normalizedLabel.slice(parentLabel.length + 1)
+        : normalizedLabel;
+}
+
 async function saveAdminState(
     page,
     site,
@@ -44,7 +60,7 @@ async function saveAdminState(
         excludeSelectors: ADMIN_CHROME_SELECTORS,
         topmostLayerOnly: capturesModal
     });
-    pageData.captureLabel = label;
+    pageData.captureLabel = getAdminOutputLabel(label);
     pageData.pageInfo.url = page.url();
 
     const outputRoot = path.resolve(
@@ -261,6 +277,20 @@ async function crawlInvoiceWorkflow(page, site, crawlerConfig, outputConfig, bas
     );
 
     await clickAdminAction(page, "Publish Invoice", timeout, site);
+    const duplicateInvoiceAlert = page.locator(".alert.alert-danger")
+        .filter({ hasText: /Invoice\s+\S+\s+already exists for the billing period/i })
+        .first();
+    try {
+        await duplicateInvoiceAlert.waitFor({
+            state: "visible",
+            timeout: Math.min(timeout, 15000)
+        });
+        await duplicateInvoiceAlert.scrollIntoViewIfNeeded();
+    } catch (error) {
+        if (error.name !== "TimeoutError") {
+            throw error;
+        }
+    }
     await saveAdminState(
         page,
         site,

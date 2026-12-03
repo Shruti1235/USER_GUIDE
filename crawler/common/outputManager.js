@@ -75,7 +75,10 @@ function createPageFolder(
     pageTitle,
     outputFolder
 ) {
-    const pageSlug = slugify(pageTitle);
+    const rawPageSlug = slugify(pageTitle);
+    const pageSlug = siteId === "public"
+        ? rawPageSlug.replace(/-govcon-360-public-site-liferay$/i, "")
+        : rawPageSlug;
     const outputDirectory = path.join(outputRoot, siteId, outputFolder);
     const folderName = `${String(pageNumber).padStart(3, "0")}-${pageSlug}`;
 
