@@ -66,6 +66,11 @@ async function captureCompareState(page, site, stateName) {
         excludeSelectors: ["footer", "[role='contentinfo']"]
     });
     pageData.captureLabel = `compare-clauses-${stateName}`;
+    if (stateName === "compared-clauses") {
+        pageData.selectedClauses = await page.locator(
+            CLAUSE_INPUT_SELECTOR
+        ).evaluateAll(inputs => inputs.map(input => input.value.trim()));
+    }
 
     const output = site.publicOutputConfig;
     if (!output?.outputRoot) {
@@ -78,7 +83,7 @@ async function captureCompareState(page, site, stateName) {
         output.outputRoot,
         "public",
         "pages",
-        "compare-clauses-workflow",
+        "032-compare-clauses-workflow",
         stateName
     );
     fs.mkdirSync(stateFolder, { recursive: true });
@@ -104,16 +109,25 @@ async function chooseClause(page, input, clauseNumber, resultPattern) {
         /^[A-Za-z0-9_-]+$/.test(controlledListId)
         ? page.locator(`#${controlledListId} [role='option']`)
         : page.getByRole("option");
-    let result = await firstVisible(
-        controlledOptions.filter({ hasText: resultPattern })
-    );
-    if (!result) {
-        result = await firstVisible(
-            page.getByRole("option", { name: resultPattern })
-        );
-    }
-    if (!result) {
-        result = await firstVisible(page.getByText(resultPattern));
+    const resultLocators = [
+        controlledOptions.filter({ hasText: resultPattern }),
+        page.getByRole("option", { name: resultPattern }),
+        page.getByText(resultPattern)
+    ];
+    let result = null;
+    for (const locator of resultLocators) {
+        try {
+            await locator.first().waitFor({ state: "visible", timeout: 15000 });
+        } catch (error) {
+            if (error.name !== "TimeoutError") {
+                throw error;
+            }
+            continue;
+        }
+        result = await firstVisible(locator);
+        if (result) {
+            break;
+        }
     }
     if (!result) {
         throw new Error(
@@ -141,7 +155,7 @@ async function runCompareClausesWorkflow({ page, site, pageUrl }) {
 
     console.log("Running public Compare Clauses workflow.");
 
-    await captureCompareState(page, site, "default");
+    await captureCompareState(page, site, "compare-clause");
 
     const inputs = page.locator(CLAUSE_INPUT_SELECTOR);
     if (await inputs.count() < 2) {
@@ -150,12 +164,11 @@ async function runCompareClausesWorkflow({ page, site, pageUrl }) {
         );
     }
 
-    const firstResult = /Basic\s+Jan\s+2025\s+52\.247-69\s+Reporting Requirement for U\.S\.-Flag Air Carriers Regarding Training to Prevent Human Trafficking\./i;
-    const secondResult = /Basic\s+Aug\s+2025\s+52\.247-60\s+Guaranteed Shipping Characteristics\./i;
+    const firstResult = /Basic\s+Jan\s+2025\s+52\.209-6\s+Protecting the Government's Interest When Subcontracting With Contractors Debarred, Suspended, Proposed for Debarment, or Voluntarily Excluded\./i;
+    const secondResult = /Basic\s+Jun\s+2020\s+52\.203-12\s+Limitation on Payments to Influence Certain Federal Transactions\./i;
 
-    await chooseClause(page, inputs.nth(0), "52.247-69", firstResult);
-    await chooseClause(page, inputs.nth(1), "52.247-60", secondResult);
-    await captureCompareState(page, site, "selected-clauses");
+    await chooseClause(page, inputs.nth(0), "52.209-6", firstResult);
+    await chooseClause(page, inputs.nth(1), "52.203-12", secondResult);
 
     const compareButton = page.getByRole("button", {
         name: "Compare",
@@ -167,15 +180,7 @@ async function runCompareClausesWorkflow({ page, site, pageUrl }) {
         return Boolean(button && !button.disabled);
     }, null, { timeout: 15000, polling: 250 });
     await compareButton.click();
-    await captureCompareState(page, site, "compared");
-
-    await page.getByRole("button", { name: "Reset", exact: true }).click();
-    await page.waitForFunction(selector => {
-        const values = Array.from(document.querySelectorAll(selector))
-            .map(input => input.value.trim());
-        return values.length >= 2 && values.every(value => !value);
-    }, CLAUSE_INPUT_SELECTOR, { timeout: 15000, polling: 250 });
-    await captureCompareState(page, site, "reset");
+    await captureCompareState(page, site, "compared-clauses");
 }
 
 module.exports = {

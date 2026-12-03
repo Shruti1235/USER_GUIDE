@@ -5,6 +5,18 @@ const {
 const { runClausesWorkflow } = require("./clausesWorkflow");
 const { runCompareClausesWorkflow } = require("./compareClausesWorkflow");
 const { runPeopleVendorsWorkflow } = require("./peopleWorkflow");
+const { runAwardsWorkflow } = require("./awardsWorkflow");
+const {
+    getDetailIdentity,
+    runPublicDataDetailWorkflow
+} = require("./dataDetailWorkflow");
+
+const BLOCKED_PUBLIC_PATHS = new Set([
+    "/data/solicitation/w912mvd230002/0000a39852304b0d950f8e7b688ffb3c",
+    "/about/schedule-a-demo",
+    "/solicitations",
+    "/data/vendor"
+]);
 
 async function waitForInitialPublicPageRender(page, site, pageUrl) {
     site.publicRenderedPageCount = (site.publicRenderedPageCount || 0) + 1;
@@ -134,17 +146,6 @@ async function waitForInitialPublicPageRender(page, site, pageUrl) {
     }
 }
 
-function supportsDataDetailSidebar(pageUrl) {
-    let parsedUrl;
-    try {
-        parsedUrl = new URL(pageUrl);
-    } catch {
-        return false;
-    }
-    return parsedUrl.hostname === "www.nlproducts.net" &&
-        getDataDetailEndpoint(parsedUrl.href) !== null;
-}
-
 function shouldSkipInteraction({ pageUrl, label }) {
     try {
         const url = new URL(pageUrl);
@@ -164,11 +165,20 @@ function skipPageCapture({ pageUrl, site }) {
         if (url.hostname.toLowerCase() !== "www.nlproducts.net") {
             return false;
         }
+        if (/^\/data\/compare-clauses\/?$/i.test(url.pathname)) {
+            return site.publicCompareClausesWorkflowDone === true;
+        }
+        if (/^\/data\/awards\/?$/i.test(url.pathname)) {
+            return site.publicAwardsWorkflowDone === true;
+        }
         if (/^\/data\/people\/?$/i.test(url.pathname)) {
             return site.publicPeopleWorkflowDone === true;
         }
         if (/^\/data\/clauses\/?$/i.test(url.pathname)) {
             return site.publicClausesWorkflowDone === true;
+        }
+        if (site.publicDetailCaptureUrls?.has(url.href)) {
+            return true;
         }
         return false;
     } catch {
@@ -177,6 +187,18 @@ function skipPageCapture({ pageUrl, site }) {
 }
 
 function skipInteractiveCrawl({ pageUrl, site }) {
+    try {
+        const url = new URL(pageUrl);
+        if (
+            url.hostname.toLowerCase() === "www.nlproducts.net" &&
+            getDetailIdentity(url.href) &&
+            site.publicDetailCaptureUrls?.has(url.href)
+        ) {
+            return true;
+        }
+    } catch {
+        return false;
+    }
     return skipPageCapture({ pageUrl, site });
 }
 
@@ -196,6 +218,14 @@ function shouldCrawlUrl(pageUrl, { site } = {}) {
     try {
         const url = new URL(pageUrl);
         const pathname = url.pathname.replace(/\/+$/, "").toLowerCase();
+        if (
+            url.hostname.toLowerCase() === "www.nlproducts.net" &&
+            BLOCKED_PUBLIC_PATHS.has(pathname)
+        ) {
+            console.log(`Skipping excluded public page: ${pageUrl}`);
+            return false;
+        }
+
         const segments = pathname.split("/").filter(Boolean);
         if (
             url.hostname.toLowerCase() === "www.nlproducts.net" &&
@@ -232,6 +262,15 @@ function shouldCrawlUrl(pageUrl, { site } = {}) {
 async function afterPageReady({ page, site, pageUrl }) {
     await waitForInitialPublicPageRender(page, site, pageUrl);
 
+    try {
+        await runPublicDataDetailWorkflow({ page, site, pageUrl });
+    } catch (error) {
+        console.warn(
+            `Public data detail workflow failed on ${pageUrl}: ` +
+            `${error.message || error}`
+        );
+    }
+
     const endpoint = getPublicDataDetailEndpoint(pageUrl);
     if (endpoint) {
         site.publicDataDetailEndpoints ||= new Set();
@@ -256,6 +295,14 @@ async function afterPageReady({ page, site, pageUrl }) {
             `Public Compare Clauses workflow failed on ${pageUrl}; ` +
             `continuing the page crawl: ${error.message || error}`
         );
+    } finally {
+        try {
+            if (/^\/data\/compare-clauses\/?$/i.test(new URL(pageUrl).pathname)) {
+                site.publicCompareClausesWorkflowDone = true;
+            }
+        } catch {
+            // Ignore invalid page URLs after the workflow attempt.
+        }
     }
     try {
         await runPeopleVendorsWorkflow({ page, site, pageUrl });
@@ -268,11 +315,21 @@ async function afterPageReady({ page, site, pageUrl }) {
             `continuing the page crawl: ${error.message || error}`
         );
     }
+    try {
+        await runAwardsWorkflow({ page, site, pageUrl });
+        if (/^\/data\/awards\/?$/i.test(new URL(pageUrl).pathname)) {
+            site.publicAwardsWorkflowDone = true;
+        }
+    } catch (error) {
+        console.warn(
+            `Public awards workflow failed on ${pageUrl}; ` +
+            `continuing the page crawl: ${error.message || error}`
+        );
+    }
 }
 
 module.exports = {
     publicCrawlHooks: {
-        supportsDataDetailSidebar,
         shouldCrawlUrl,
         shouldSkipInteraction,
         skipPageCapture,

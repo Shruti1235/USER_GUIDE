@@ -9,8 +9,6 @@ const {
 } = require("../../common/screenshot");
 
 const CLAUSES_PATH = /^\/data\/clauses\/?$/i;
-const SOURCE_AGENCY_VALUES = ["FAR", "DFARS", "GSAM", "VAAR"];
-
 async function firstVisible(locator) {
     const count = await locator.count();
     for (let index = 0; index < count; index++) {
@@ -42,273 +40,6 @@ async function clickButton(page, name, fallbackText = name) {
     throw new Error(`Public clauses workflow could not find "${fallbackText}".`);
 }
 
-async function selectNativeOption(
-    page,
-    label,
-    preferredIndex,
-    requirePreferredIndex = false
-) {
-    const selects = page.locator("select");
-    const matchingIndexes = await selects.evaluateAll((elements, optionLabel) =>
-        elements.map((select, index) => ({
-            index,
-            hasOption: Array.from(select.options).some(option =>
-                option.textContent.trim().toLowerCase() ===
-                    optionLabel.toLowerCase()
-            )
-        })).filter(item => item.hasOption).map(item => item.index),
-    label);
-
-    if (matchingIndexes.length === 0) {
-        return false;
-    }
-
-    if (requirePreferredIndex && matchingIndexes.length <= preferredIndex) {
-        return false;
-    }
-
-    const selectIndex = matchingIndexes[
-        requirePreferredIndex
-            ? preferredIndex
-            : Math.min(preferredIndex, matchingIndexes.length - 1)
-    ];
-    await selects.nth(selectIndex).selectOption({ label });
-    return true;
-}
-
-async function selectFilterCategory(page, label, clauseIndex) {
-    const selectedNatively = await selectNativeOption(
-        page,
-        label,
-        clauseIndex,
-        true
-    );
-    if (selectedNatively) {
-        return;
-    }
-
-    const alreadySelected = clauseIndex > 0
-        ? ["Source/Agency"]
-        : [];
-    const comboboxes = page.getByRole("combobox");
-    for (let index = 0; index < await comboboxes.count(); index++) {
-        const combobox = comboboxes.nth(index);
-        if (!(await combobox.isVisible())) {
-            continue;
-        }
-
-        const displayedValue = await combobox.evaluate(element =>
-            [
-                element.value,
-                element.innerText,
-                element.textContent,
-                element.getAttribute("aria-label")
-            ].filter(Boolean).join(" ").toLowerCase()
-        );
-        if (alreadySelected.some(value =>
-            displayedValue.includes(value.toLowerCase())
-        )) {
-            continue;
-        }
-
-        await combobox.click();
-        const option = await firstVisible(
-            page.getByRole("option", { name: label, exact: true })
-        );
-        if (option) {
-            await option.click();
-            return;
-        }
-        await page.keyboard.press("Escape");
-    }
-
-    throw new Error(
-        `Public clauses workflow could not select category "${label}".`
-    );
-}
-
-async function findClauseContainer(page, category) {
-    const candidates = [];
-    const selects = page.locator("select");
-    const selectedIndexes = await selects.evaluateAll(
-        (elements, categoryLabel) => elements.map((select, index) => ({
-            index,
-            selectedText: select.selectedOptions[0]?.textContent
-                ?.trim()
-                .toLowerCase()
-        })).filter(item => item.selectedText === categoryLabel.toLowerCase())
-            .map(item => item.index),
-        category
-    );
-    selectedIndexes.forEach(index => candidates.push(selects.nth(index)));
-
-    const comboboxes = page.getByRole("combobox");
-    for (let index = 0; index < await comboboxes.count(); index++) {
-        const combobox = comboboxes.nth(index);
-        const displayedValue = await combobox.evaluate(element =>
-            [
-                element.value,
-                element.innerText,
-                element.textContent,
-                element.getAttribute("aria-label")
-            ].filter(Boolean).join(" ").toLowerCase()
-        );
-        if (displayedValue.includes(category.toLowerCase())) {
-            candidates.push(combobox);
-        }
-    }
-
-    const textMatches = page.getByText(category, { exact: true });
-    for (let index = 0; index < await textMatches.count(); index++) {
-        const match = textMatches.nth(index);
-        if (await match.isVisible()) {
-            candidates.push(match);
-        }
-    }
-
-    for (const candidate of candidates) {
-        let container = candidate;
-        for (let level = 0; level < 7; level++) {
-            if (await container.isVisible()) {
-                const controls = container.locator(
-                    "select, [role='combobox'], input, button, [role='button']"
-                );
-                if (await controls.count() >= 2) {
-                    return container;
-                }
-            }
-            container = container.locator("xpath=..");
-        }
-    }
-
-    throw new Error(
-        `Public clauses workflow could not locate the "${category}" filter row.`
-    );
-}
-
-async function selectAllSourceAgencyValues(page) {
-    const filterRow = await findClauseContainer(page, "Source/Agency");
-    const valueInput = filterRow.locator(
-        "input.form-control-inset[role='combobox'], input[role='combobox']"
-    ).first();
-    const multiSelect = filterRow.locator("select[multiple]").first();
-    if (await filterRow.locator("select[multiple]").count()) {
-        const values = await multiSelect.locator("option").evaluateAll(
-            (options, expectedLabels) => options
-                .filter(option =>
-                    !option.disabled &&
-                    expectedLabels.includes(option.textContent.trim().toUpperCase())
-                )
-                .map(option => option.value),
-            SOURCE_AGENCY_VALUES
-        );
-        if (values.length !== SOURCE_AGENCY_VALUES.length) {
-            throw new Error(
-                "Could not find all four Source/Agency values."
-            );
-        }
-        await multiSelect.selectOption(values);
-        return;
-    }
-
-    if (await valueInput.count() && await valueInput.isVisible()) {
-        await valueInput.click();
-        const menus = page.locator(
-            "[role='listbox']:visible, .select2-results:visible, " +
-            ".dropdown-menu:visible"
-        );
-        const menu = await menus.count() ? menus.last() : null;
-        if (menu) {
-            const selectAll = await firstVisible(
-                menu.getByText(/^select all$/i)
-            );
-            if (selectAll) {
-                await selectAll.click();
-                return;
-            }
-
-            const checkboxes = menu.getByRole("checkbox");
-            if (await checkboxes.count()) {
-                for (let index = 0; index < await checkboxes.count(); index++) {
-                    const checkbox = checkboxes.nth(index);
-                    if (await checkbox.isVisible()) {
-                        if (!(await checkbox.isChecked())) {
-                            await checkbox.check();
-                        }
-                    }
-                }
-                return;
-            }
-
-            let matchedValues = 0;
-            for (const value of SOURCE_AGENCY_VALUES) {
-                const option = await firstVisible(
-                    menu.getByRole("option", { name: value, exact: true })
-                ) || await firstVisible(menu.getByText(value, { exact: true }));
-                if (option) {
-                    matchedValues++;
-                    if (await option.getAttribute("aria-selected") !== "true") {
-                        await option.click();
-                    }
-                }
-            }
-            if (matchedValues) {
-                return;
-            }
-        }
-        await page.keyboard.press("Escape");
-    }
-
-    throw new Error(
-        'Public clauses workflow could not find the four Source/Agency values.'
-    );
-}
-
-async function selectBasicAlternateValue(page) {
-    const filterRow = await findClauseContainer(page, "Alternate");
-    const selects = filterRow.locator("select");
-    const nativeIndexes = await selects.evaluateAll(elements =>
-        elements.map((select, index) => ({
-            index,
-            hasBasic: Array.from(select.options).some(option =>
-                option.textContent.trim().toLowerCase() === "basic"
-            )
-        })).filter(item => item.hasBasic).map(item => item.index)
-    );
-    if (nativeIndexes.length) {
-        await selects.nth(nativeIndexes[0]).selectOption({ label: "Basic" });
-        return;
-    }
-
-    const comboboxes = filterRow.getByRole("combobox");
-    for (let index = 0; index < await comboboxes.count(); index++) {
-        const combobox = comboboxes.nth(index);
-        if (!(await combobox.isVisible())) {
-            continue;
-        }
-
-        await combobox.click();
-        const option = await firstVisible(
-            page.getByRole("option", { name: "Basic", exact: true })
-        );
-        if (option) {
-            await option.click();
-            return;
-        }
-        await page.keyboard.press("Escape");
-    }
-
-    const basic = await firstVisible(page.getByText("Basic", { exact: true }));
-    if (basic) {
-        await basic.click();
-        return;
-    }
-
-    throw new Error(
-        'Public clauses workflow could not select the "Basic" Alternate value.'
-    );
-}
-
 async function captureWorkflowState(page, site, captureLabel) {
     await waitForPageReady(page, { waitForStableContent: true });
     const pageData = await extractPageData(page, {
@@ -324,21 +55,17 @@ async function captureWorkflowState(page, site, captureLabel) {
     }
 
     const workflowStates = {
-        "clauses-default-opened": {
-            folder: "default",
-            file: "clauses-filter"
+        "clauses-filter-applied": {
+            folder: "clause-library-filter",
+            file: "clause-library-filter"
         },
-        "clauses-source-agency-alternate-basic": {
-            folder: "filter",
-            file: "filter"
-        },
-        "clauses-keyword": {
-            folder: "keyword",
-            file: "031"
+        "clauses-add-filter-applied": {
+            folder: "add-filter",
+            file: "add-filter"
         },
         "clauses-keyword-filtered": {
-            folder: "keyword-filtered",
-            file: "keyword-filtered"
+            folder: "clause-library-keyword-filter",
+            file: "clause-library-keyword-filter"
         }
     };
     const workflowState = workflowStates[captureLabel] || {
@@ -349,8 +76,7 @@ async function captureWorkflowState(page, site, captureLabel) {
         output.outputRoot,
         "public",
         "pages",
-        "clauses-workflow",
-        "031",
+        "031-clause-library-workflow",
         workflowState.folder
     );
     const jsonPath = path.join(stateFolder, `${workflowState.file}.json`);
@@ -385,7 +111,7 @@ async function applyClauseKeywordSearch(page) {
 
     const keywordInput = page.locator("#award-keyword");
     await keywordInput.waitFor({ state: "visible", timeout: 15000 });
-    await keywordInput.fill("52.209-6");
+    await keywordInput.fill("52.212-5");
 
     const searchGroup = keywordInput.locator(
         "xpath=ancestor::div[contains(@class, 'input-group')][1]"
@@ -451,53 +177,37 @@ async function runClausesWorkflow({ page, site, pageUrl }) {
 
     console.log("Running public clauses-specific crawl workflow.");
 
-    const addClauseControl = page.getByRole("button", {
-        name: /add clause/i
-    }).first();
-    if (!await addClauseControl.isVisible().catch(() => false)) {
-        await clickButton(page, "Filter");
-    }
-    await addClauseControl.waitFor({
-        state: "visible",
-        timeout: 15000
-    });
-
-    const addClause = await firstVisible(
-        page.getByRole("button", { name: /add clause/i })
-    );
-    if (!addClause) {
-        throw new Error(
-            'Public clauses workflow could not find the "Add Clause" button.'
-        );
-    }
-    await addClause.click();
-    await addClause.click();
-
-    await captureWorkflowState(
-        page,
-        site,
-        "clauses-default-opened"
-    );
-
-    await selectFilterCategory(page, "Source/Agency", 0);
-    await selectAllSourceAgencyValues(page);
-    await selectFilterCategory(page, "Alternate", 1);
-    await selectBasicAlternateValue(page);
+    await waitForPageReady(page, { waitForStableContent: true });
     await clickButton(page, "Apply Filter");
 
     await captureWorkflowState(
         page,
         site,
-        "clauses-source-agency-alternate-basic"
+        "clauses-filter-applied"
     );
 
-    await clickButton(page, "Keyword");
+    for (let index = 0; index < 2; index++) {
+        const addClause = await firstVisible(
+            page.getByRole("button", { name: /add clause/i })
+        ) || await firstVisible(
+            page.getByText("Add Clause", { exact: true })
+        );
+        if (!addClause) {
+            throw new Error(
+                'Public clauses workflow could not find the "Add Clause" button.'
+            );
+        }
+        await addClause.click();
+    }
+
+    await clickButton(page, "Apply Filter");
     await captureWorkflowState(
         page,
         site,
-        "clauses-keyword"
+        "clauses-add-filter-applied"
     );
 
+    await clickButton(page, "Keyword");
     await applyClauseKeywordSearch(page);
     await captureWorkflowState(
         page,
