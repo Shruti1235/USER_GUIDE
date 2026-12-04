@@ -295,6 +295,56 @@ class NavigationTracker {
         );
     }
 
+    ensureStructuredDataParents() {
+        if (this.portalId === "admin") return;
+
+        const listingUrlFor = pageUrl => {
+            let pathname;
+            try {
+                pathname = new URL(pageUrl).pathname;
+            } catch {
+                return null;
+            }
+            const match = pathname.match(/^\/data\/([^/]+)\/.+$/i);
+            if (!match) return null;
+
+            const endpoint = match[1];
+            const last = endpoint.match(/[^-]+$/)?.[0] || endpoint;
+            let pluralLast;
+            if (/(?:s|x|z|ch|sh)$/i.test(last)) {
+                pluralLast = `${last}es`;
+            } else if (/[^aeiou]y$/i.test(last)) {
+                pluralLast = `${last.slice(0, -1)}ies`;
+            } else {
+                pluralLast = `${last}s`;
+            }
+            return `${new URL(pageUrl).origin}/data/${endpoint.slice(0, -last.length)}${pluralLast}`;
+        };
+
+        for (const page of this.pages.values()) {
+            const listingUrl = listingUrlFor(page.url);
+            const listing = listingUrl && this.pageIdsByUrl.has(listingUrl)
+                ? this.pages.get(this.pageIdsByUrl.get(listingUrl))
+                : null;
+            if (!listing) continue;
+
+            const hasParent = this.relationships.some(edge =>
+                edge.fromPageId === listing.pageId && edge.toPageId === page.pageId
+            );
+            if (hasParent) continue;
+
+            this.recordNavigation({
+                fromUrl: listing.url,
+                toUrl: page.url,
+                actionType: "data-detail",
+                navigationMethod: "url-structure",
+                triggerText: `${listing.title || listing.discoveryLabel || "Listing"} detail`,
+                elementType: "data-record",
+                observedOnly: true
+            });
+        }
+    }
+
     recordSiteHierarchy(navigation, pageUrl) {
         return this.safely("record site hierarchy", () => {
             if (!Array.isArray(navigation)) {
@@ -1039,6 +1089,8 @@ class NavigationTracker {
             return;
         }
         this.finalized = true;
+
+        this.ensureStructuredDataParents();
 
         this.safely("finalize files", () => {
             fs.mkdirSync(this.navigationRoot, { recursive: true });

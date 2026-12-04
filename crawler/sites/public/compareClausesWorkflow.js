@@ -95,7 +95,7 @@ async function captureCompareState(page, site, stateName) {
     if (output.saveScreenshots) {
         await saveScreenshot(
             page,
-            path.join(stateFolder, `${stateName}.png`),
+            path.join(stateFolder, "screenshot.png"),
             { allowFontFallback: true }
         );
     }

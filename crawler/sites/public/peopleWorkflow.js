@@ -68,7 +68,7 @@ async function capturePeopleState(page, site, captureLabel) {
     console.log(`JSON saved: ${jsonPath}`);
 
     if (output.saveScreenshots) {
-        await saveScreenshot(page, path.join(stateFolder, `${captureLabel}.png`), {
+        await saveScreenshot(page, path.join(stateFolder, "screenshot.png"), {
             allowFontFallback: true
         });
     }

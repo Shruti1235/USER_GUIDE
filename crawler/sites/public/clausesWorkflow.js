@@ -80,7 +80,7 @@ async function captureWorkflowState(page, site, captureLabel) {
         workflowState.folder
     );
     const jsonPath = path.join(stateFolder, `${workflowState.file}.json`);
-    const screenshotPath = path.join(stateFolder, `${workflowState.file}.png`);
+    const screenshotPath = path.join(stateFolder, "screenshot.png");
 
     fs.mkdirSync(stateFolder, { recursive: true });
     fs.writeFileSync(jsonPath, JSON.stringify(pageData, null, 2), "utf8");

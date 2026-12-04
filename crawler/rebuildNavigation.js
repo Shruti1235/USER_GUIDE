@@ -126,8 +126,7 @@ function recordCapturedPage(filePath, siteRoot, tracker) {
     const canonicalPageUrl = canonicalUrl(pageUrl);
     if (!canonicalPageUrl) return false;
 
-    const page = tracker.pageForUrl(canonicalPageUrl, pageData.captureLabel);
-    if (page) page.visited = true;
+    tracker.pageForUrl(canonicalPageUrl, pageData.captureLabel);
 
     const screenshotPath = path.join(
         path.dirname(filePath),
@@ -241,7 +240,8 @@ function rebuildSiteNavigation(site, outputRoot) {
 
     if (tracker.rebuildSnapshot) {
         for (const page of tracker.pages.values()) {
-            if (tracker.rebuildSnapshot.visitedByUrl.get(page.url)) {
+            if (tracker.rebuildSnapshot.visitedByUrl.get(page.url) ||
+                page.captures.length > 0 || page.interactions.length > 0) {
                 page.visited = true;
             } else if (page.captures.length === 0 &&
                 page.interactions.length === 0) {
@@ -277,5 +277,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-    rebuildAllNavigation
+    rebuildAllNavigation,
+    rebuildSiteNavigation
 };

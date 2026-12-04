@@ -144,7 +144,7 @@ async function captureState(page, site, identity, stateName) {
     if (output.saveScreenshots) {
         await saveScreenshot(
             page,
-            path.join(stateFolder, `${numberedStateName}-ss.png`),
+            path.join(stateFolder, "screenshot.png"),
             { allowFontFallback: true }
         );
     }
