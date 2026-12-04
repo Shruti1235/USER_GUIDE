@@ -620,6 +620,8 @@ async function crawlWebsite({
 
             console.log(`New links in queue: ${queue.length}`);
 
+ 
+
         } catch (error) {
             const message = error && error.message
                 ? error.message

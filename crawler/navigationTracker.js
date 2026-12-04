@@ -22,6 +22,15 @@ const SUBSECTION_ORDER = [
     "Downloads"
 ];
 
+const LEGACY_NAVIGATION_FILES = [
+    "crawling-history.json",
+    "site-hierarchy.json",
+    "user-journey.json",
+    "navigation-guide.json",
+    "navigation-flow.mmd",
+    "documentation-structure.json"
+];
+
 function hash(value) {
     return crypto.createHash("sha1").update(value).digest("hex").slice(0, 12);
 }
@@ -1112,25 +1121,12 @@ class NavigationTracker {
                     interactions: page.interactions
                 }));
 
-            const siteHierarchy = {
-                portal: this.portalId,
-                menus: [...this.menuGroups.values()],
-                pageRelationships: this.relationships
-                    .filter(edge => edge.fromPageId)
-                    .map(edge => ({
-                        relationshipId: edge.relationshipId,
-                        parentPageId: edge.fromPageId,
-                        childPageId: edge.toPageId,
-                        actionType: edge.actionType,
-                        navigationMethod: edge.navigationMethod,
-                        triggerText: edge.triggerText,
-                        elementType: edge.elementType,
-                        traversed: edge.traversed
-                    }))
-            };
-
             const navigationFlow = {
                 portal: this.portalId,
+                source: this.rebuildOnly
+                    ? "rebuilt-from-captured-json"
+                    : "crawler-observations",
+                history: this.history,
                 pages: [...this.pages.values()].map(page => ({
                     pageId: page.pageId,
                     url: page.url,
@@ -1149,32 +1145,29 @@ class NavigationTracker {
                     sequence: edge.sequence,
                     timestamp: edge.observedAt,
                     traversed: edge.traversed
-                }))
+                })),
+                ...(this.portalId === "admin"
+                    ? { navigationGraph: this.buildNavigationGuide() }
+                    : {})
             };
 
-            const files = [
-                ["crawling-history.json", {
-                    portal: this.portalId,
-                    source: this.rebuildOnly
-                        ? "rebuilt-from-captured-json"
-                        : "crawler-observations",
-                    events: this.history
-                }],
-                ["site-hierarchy.json", siteHierarchy],
-                ["user-journey.json", this.buildUserJourney(orderedPages)],
-                ["navigation-flow.json", navigationFlow],
-                ["navigation-guide.json", this.buildNavigationGuide()],
-                ["navigation-flow.mmd", this.buildMermaid()],
-                ["documentation-structure.json", {
-                    portal: this.portalId,
-                    sections: this.buildDocumentationStructure(orderedPages)
-                }]
-            ];
-
-            for (const [fileName, data] of files) {
-                this.safely(`write ${fileName}`, () =>
-                    this.writeFile(fileName, data)
-                );
+            let flowWritten = false;
+            this.safely("write navigation-flow.json", () => {
+                this.writeFile("navigation-flow.json", navigationFlow);
+                flowWritten = true;
+            });
+            if (flowWritten) {
+                for (const fileName of LEGACY_NAVIGATION_FILES) {
+                    this.safely(`remove ${fileName}`, () => {
+                        const outputPath = path.join(
+                            this.navigationRoot,
+                            fileName
+                        );
+                        if (fs.existsSync(outputPath)) {
+                            fs.unlinkSync(outputPath);
+                        }
+                    });
+                }
             }
         });
     }

@@ -51,22 +51,24 @@ function readExistingFlow(navigationDirectory, tracker) {
             }
         }
         const hasLiveTrackerData =
+            flow.source === "crawler-observations" ||
             priorGuide?.source === "crawler-observations";
         tracker.rebuildHasLiveData = hasLiveTrackerData;
+        let history;
         if (fs.existsSync(historyPath)) {
             try {
-                const history = JSON.parse(
+                history = JSON.parse(
                     fs.readFileSync(historyPath, "utf8")
                 );
-                tracker.rebuildHistory =
-                    priorGuide?.source === "crawler-observations" &&
-                    history.source !== "rebuilt-from-captured-json"
-                        ? history.events || []
-                        : [];
             } catch {
-                tracker.rebuildHistory = [];
+                history = null;
             }
         }
+        tracker.rebuildHistory =
+            hasLiveTrackerData &&
+            history?.source !== "rebuilt-from-captured-json"
+                ? history?.events || flow.history || []
+                : [];
         const pagesById = new Map(
             (flow.pages || []).map(page => [page.pageId, page])
         );
