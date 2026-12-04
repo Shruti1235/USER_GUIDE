@@ -7,6 +7,7 @@ const {
     saveScreenshot,
     waitForPageReady
 } = require("../../common/screenshot");
+const { recordPageCapture } = require("../../common/outputManager");
 
 const PEOPLE_PATH = /^\/data\/people\/?$/i;
 
@@ -64,11 +65,31 @@ async function capturePeopleState(page, site, captureLabel) {
     );
     fs.mkdirSync(stateFolder, { recursive: true });
     const jsonPath = path.join(stateFolder, `${captureLabel}.json`);
+    const screenshotPath = path.join(stateFolder, "screenshot.png");
+    const interaction = captureLabel === "people-vendors"
+        ? {
+            type: "tab",
+            label: "Vendors",
+            parentUrl: pageData.pageInfo.url
+        }
+        : null;
+    if (interaction) {
+        pageData.interaction = interaction;
+    }
+    recordPageCapture(
+        site.navigationTracker,
+        pageData,
+        {
+            jsonPath,
+            screenshotPath: output.saveScreenshots ? screenshotPath : null
+        },
+        interaction ? { interaction } : undefined
+    );
     fs.writeFileSync(jsonPath, JSON.stringify(pageData, null, 2), "utf8");
     console.log(`JSON saved: ${jsonPath}`);
 
     if (output.saveScreenshots) {
-        await saveScreenshot(page, path.join(stateFolder, "screenshot.png"), {
+        await saveScreenshot(page, screenshotPath, {
             allowFontFallback: true
         });
     }

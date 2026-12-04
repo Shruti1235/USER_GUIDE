@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const { extractPageData } = require("../../common/dataExtractor");
 const { saveScreenshot, waitForPageReady } = require("../../common/screenshot");
+const { recordPageCapture } = require("../../common/outputManager");
 
 const DETAIL_SIDEBARS = [
     "aside",
@@ -112,7 +113,13 @@ async function firstVisible(locator) {
     return null;
 }
 
-async function captureState(page, site, identity, stateName) {
+async function captureState(
+    page,
+    site,
+    identity,
+    stateName,
+    interaction = null
+) {
     const pageData = await extractPageData(page, {
         excludeSelectors: ["footer", "[role='contentinfo']"]
     });
@@ -138,13 +145,31 @@ async function captureState(page, site, identity, stateName) {
     fs.mkdirSync(stateFolder, { recursive: true });
 
     const jsonPath = path.join(stateFolder, `${numberedStateName}.json`);
+    const screenshotPath = path.join(stateFolder, "screenshot.png");
+    if (interaction) {
+        pageData.interaction = {
+            ...interaction,
+            parentUrl: identity.pageUrl
+        };
+    }
+    recordPageCapture(
+        site.navigationTracker,
+        pageData,
+        {
+            jsonPath,
+            screenshotPath: output.saveScreenshots ? screenshotPath : null
+        },
+        interaction
+            ? { interaction: pageData.interaction }
+            : undefined
+    );
     fs.writeFileSync(jsonPath, JSON.stringify(pageData, null, 2), "utf8");
     console.log(`JSON saved: ${jsonPath}`);
 
     if (output.saveScreenshots) {
         await saveScreenshot(
             page,
-            path.join(stateFolder, "screenshot.png"),
+            screenshotPath,
             { allowFontFallback: true }
         );
     }
@@ -307,7 +332,10 @@ async function runPublicDataDetailWorkflow({ page, site, pageUrl }) {
             controlInfo.label,
             `sidebar-state-${seenContent.size}`
         );
-        await captureState(page, site, identity, stateName);
+        await captureState(page, site, identity, stateName, {
+            type: "sidebar",
+            label: controlInfo.label
+        });
     }
 
     await page.goto(identity.pageUrl, {

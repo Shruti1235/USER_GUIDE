@@ -7,6 +7,7 @@ const {
     saveScreenshot,
     waitForPageReady
 } = require("../../common/screenshot");
+const { recordPageCapture } = require("../../common/outputManager");
 
 const CLAUSES_PATH = /^\/data\/clauses\/?$/i;
 async function firstVisible(locator) {
@@ -83,6 +84,21 @@ async function captureWorkflowState(page, site, captureLabel) {
     const screenshotPath = path.join(stateFolder, "screenshot.png");
 
     fs.mkdirSync(stateFolder, { recursive: true });
+    const interaction = {
+        type: "filter",
+        label: captureLabel,
+        parentUrl: pageData.pageInfo.url
+    };
+    pageData.interaction = interaction;
+    recordPageCapture(
+        site.navigationTracker,
+        pageData,
+        {
+            jsonPath,
+            screenshotPath: output.saveScreenshots ? screenshotPath : null
+        },
+        { interaction }
+    );
     fs.writeFileSync(jsonPath, JSON.stringify(pageData, null, 2), "utf8");
     console.log(`JSON saved: ${jsonPath}`);
 

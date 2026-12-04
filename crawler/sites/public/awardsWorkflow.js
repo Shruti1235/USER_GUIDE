@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const { extractPageData } = require("../../common/dataExtractor");
 const { saveScreenshot } = require("../../common/screenshot");
+const { recordPageCapture } = require("../../common/outputManager");
 
 const AWARDS_PATH = /^\/data\/awards\/?$/i;
 const DEPARTMENT_OF_DEFENSE_INFO =
@@ -41,13 +42,33 @@ async function captureAwardsState(page, site, stateName, options = {}) {
     fs.mkdirSync(stateFolder, { recursive: true });
 
     const jsonPath = path.join(stateFolder, `${stateName}.json`);
+    const screenshotPath = path.join(stateFolder, "screenshot.png");
+    const interaction = stateName === "awards-disclaimer"
+        ? {
+            type: "modal",
+            label: "Department Of Defense disclaimer",
+            parentUrl: pageData.pageInfo.url
+        }
+        : null;
+    if (interaction) {
+        pageData.interaction = interaction;
+    }
+    recordPageCapture(
+        site.navigationTracker,
+        pageData,
+        {
+            jsonPath,
+            screenshotPath: output.saveScreenshots ? screenshotPath : null
+        },
+        interaction ? { interaction } : undefined
+    );
     fs.writeFileSync(jsonPath, JSON.stringify(pageData, null, 2), "utf8");
     console.log(`JSON saved: ${jsonPath}`);
 
     if (output.saveScreenshots) {
         await saveScreenshot(
             page,
-            path.join(stateFolder, "screenshot.png"),
+            screenshotPath,
             { allowFontFallback: true }
         );
     }

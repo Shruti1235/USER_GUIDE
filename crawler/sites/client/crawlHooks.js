@@ -22,6 +22,33 @@ function supportsDataDetailSidebar(pageUrl) {
         getDataDetailEndpoint(parsedUrl.href) !== null;
 }
 
+function getClientDataDetailEndpoint(pageUrl) {
+    try {
+        const url = new URL(pageUrl);
+        if (url.hostname.toLowerCase() !== "asponte-stg.nlproducts.net") {
+            return null;
+        }
+        return getDataDetailEndpoint(url.href)?.toLowerCase() || null;
+    } catch {
+        return null;
+    }
+}
+
+function shouldCrawlUrl(pageUrl, { site } = {}) {
+    const endpoint = getClientDataDetailEndpoint(pageUrl);
+    if (!endpoint || !site) {
+        return true;
+    }
+
+    site.clientDataDetailEndpoints ||= new Set();
+    if (site.clientDataDetailEndpoints.has(endpoint)) {
+        return false;
+    }
+
+    site.clientDataDetailEndpoints.add(endpoint);
+    return true;
+}
+
 async function waitForClientFilterPageReady(page, pageUrl) {
     if (!CLIENT_FILTER_PAGE_PATHS.has(new URL(pageUrl).pathname)) {
         return;
@@ -68,11 +95,21 @@ async function waitForClientFilterPageReady(page, pageUrl) {
     console.log("Client filter data loaded successfully.");
 }
 
+async function afterPageReady({ page, pageUrl, site }) {
+    await waitForClientFilterPageReady(page, pageUrl);
+
+    const endpoint = getClientDataDetailEndpoint(pageUrl);
+    if (endpoint) {
+        site.clientDataDetailEndpoints ||= new Set();
+        site.clientDataDetailEndpoints.add(endpoint);
+    }
+}
+
 const clientCrawlHooks = {
     waitForDashboardData,
+    shouldCrawlUrl,
     supportsDataDetailSidebar,
-    afterPageReady: ({ page, pageUrl }) =>
-        waitForClientFilterPageReady(page, pageUrl)
+    afterPageReady
 };
 
 module.exports = {
