@@ -18,6 +18,15 @@ const BLOCKED_PUBLIC_PATHS = new Set([
     "/data/vendor"
 ]);
 
+function isPublicPortalHost(url, site) {
+    const host = url.hostname.toLowerCase();
+    const configuredHost = site?.parsedStartUrl?.hostname?.toLowerCase();
+    return (
+        host === "www.nlproducts.net" ||
+        (Boolean(configuredHost) && host === configuredHost)
+    );
+}
+
 async function waitForInitialPublicPageRender(page, site, pageUrl) {
     site.publicRenderedPageCount = (site.publicRenderedPageCount || 0) + 1;
     if (site.publicRenderedPageCount > 2) {
@@ -146,11 +155,11 @@ async function waitForInitialPublicPageRender(page, site, pageUrl) {
     }
 }
 
-function shouldSkipInteraction({ pageUrl, label }) {
+function shouldSkipInteraction({ pageUrl, label, site }) {
     try {
         const url = new URL(pageUrl);
         return (
-            url.hostname.toLowerCase() === "www.nlproducts.net" &&
+            isPublicPortalHost(url, site) &&
             /^\/pricing\/?$/i.test(url.pathname) &&
             /^annual\s+billing$/i.test(String(label || "").trim())
         );
@@ -162,7 +171,7 @@ function shouldSkipInteraction({ pageUrl, label }) {
 function skipPageCapture({ pageUrl, site }) {
     try {
         const url = new URL(pageUrl);
-        if (url.hostname.toLowerCase() !== "www.nlproducts.net") {
+        if (!isPublicPortalHost(url, site)) {
             return false;
         }
         if (/^\/data\/compare-clauses\/?$/i.test(url.pathname)) {
@@ -190,7 +199,7 @@ function skipInteractiveCrawl({ pageUrl, site }) {
     try {
         const url = new URL(pageUrl);
         if (
-            url.hostname.toLowerCase() === "www.nlproducts.net" &&
+            isPublicPortalHost(url, site) &&
             getDetailIdentity(url.href) &&
             site.publicDetailCaptureUrls?.has(url.href)
         ) {
@@ -202,10 +211,10 @@ function skipInteractiveCrawl({ pageUrl, site }) {
     return skipPageCapture({ pageUrl, site });
 }
 
-function getPublicDataDetailEndpoint(pageUrl) {
+function getPublicDataDetailEndpoint(pageUrl, site) {
     try {
         const parsedUrl = new URL(pageUrl);
-        if (parsedUrl.hostname.toLowerCase() !== "www.nlproducts.net") {
+        if (!isPublicPortalHost(parsedUrl, site)) {
             return null;
         }
         return getDataDetailEndpoint(parsedUrl.href)?.toLowerCase() || null;
@@ -219,7 +228,7 @@ function shouldCrawlUrl(pageUrl, { site } = {}) {
         const url = new URL(pageUrl);
         const pathname = url.pathname.replace(/\/+$/, "").toLowerCase();
         if (
-            url.hostname.toLowerCase() === "www.nlproducts.net" &&
+            isPublicPortalHost(url, site) &&
             BLOCKED_PUBLIC_PATHS.has(pathname)
         ) {
             console.log(`Skipping excluded public page: ${pageUrl}`);
@@ -228,7 +237,7 @@ function shouldCrawlUrl(pageUrl, { site } = {}) {
 
         const segments = pathname.split("/").filter(Boolean);
         if (
-            url.hostname.toLowerCase() === "www.nlproducts.net" &&
+            isPublicPortalHost(url, site) &&
             isWageDeterminationDetailUrl(url.href) &&
             segments.length === 4
         ) {
@@ -245,7 +254,7 @@ function shouldCrawlUrl(pageUrl, { site } = {}) {
         return true;
     }
 
-    const endpoint = getPublicDataDetailEndpoint(pageUrl);
+    const endpoint = getPublicDataDetailEndpoint(pageUrl, site);
     if (!endpoint) {
         return true;
     }
@@ -271,7 +280,7 @@ async function afterPageReady({ page, site, pageUrl }) {
         );
     }
 
-    const endpoint = getPublicDataDetailEndpoint(pageUrl);
+    const endpoint = getPublicDataDetailEndpoint(pageUrl, site);
     if (endpoint) {
         site.publicDataDetailEndpoints ||= new Set();
         site.publicDataDetailEndpoints.add(endpoint);

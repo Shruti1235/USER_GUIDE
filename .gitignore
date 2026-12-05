@@ -9,3 +9,6 @@ output/
 
 # Manual password-recovery screenshots
 manual-input/*/forgot-password/*.png
+
+sitemap/
+crawler-state/

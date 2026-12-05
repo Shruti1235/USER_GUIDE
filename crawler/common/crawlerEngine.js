@@ -14,6 +14,7 @@ const {
 } = require("./screenshot");
 const { savePageOutput } = require("./outputManager");
 const { crawlInteractiveStates } = require("./interactionCrawler");
+
 const DATA_DETAIL_SIDEBARS = [
     "aside",
     "[role='complementary']",
@@ -105,7 +106,6 @@ async function crawlDataDetailSidebarStates({
                     return null;
                 }
 
-                // Never click FAQ/accordion items, filter options or checkboxes.
                 if (
                     element.closest(
                         "[class*='filter' i], [id*='filter' i], " +
@@ -309,19 +309,18 @@ async function crawlWebsite({
     site,
     crawlerConfig,
     outputConfig,
-    siteHooks = {}
+    siteHooks = {},
+    incrementalContext = null
 }) {
     console.log("\n======================================");
     console.log(`STARTING CRAWL: ${site.name}`);
     console.log("======================================\n");
 
-    // Resolve the output directory.
     const outputRoot = path.resolve(
         process.cwd(),
         outputConfig.folder || "output"
     );
 
-    // Starting URL for this website.
     const startUrl = normalizeUrl(
         site.crawlStartUrl,
         site,
@@ -332,36 +331,30 @@ async function crawlWebsite({
         throw new Error(`${site.name}: Invalid crawling start URL.`);
     }
 
-    // Do not allow the crawler to revisit the login page.
     const loginUrl = site.loginUrl
         ? normalizeUrl(site.loginUrl, site, crawlerConfig)
         : null;
 
-    // URLs waiting to be crawled.
-    const queue = [startUrl];
+    const isIncrementalPlan = Array.isArray(incrementalContext?.urlsToCrawl);
+    const initialUrls = isIncrementalPlan
+        ? incrementalContext.urlsToCrawl
+        : [startUrl];
 
-    // URLs already added to the queue.
-    const queuedUrls = new Set([startUrl]);
-
-    // URLs already visited.
+    const queue = [...initialUrls];
+    const queuedUrls = new Set(initialUrls);
     const visitedUrls = new Set();
 
-    let pageCount = 0;
+    let pageCount = incrementalContext
+        ? Math.max(0, (incrementalContext.state.nextPageNumber || 1) - 1)
+        : 0;
     const failedPages = [];
 
-    // Controls in header/nav/sidebar are captured once per site, not on every page.
     const seenInteractionControls = new Set();
-
-    // Forms already screenshotted (or already visible) per page path.
     const seenFormShots = new Set();
 
     const maxPages = crawlerConfig.maxPages;
 
-    // Continue while there are URLs left to crawl.
     while (queue.length > 0) {
-
-        // Stop if the configured page limit is reached.
-        // A value of 0 means unlimited crawling.
         if (maxPages > 0 && pageCount >= maxPages) {
             console.log(
                 `${site.name}: Maximum page limit (${maxPages}) reached.`
@@ -371,12 +364,10 @@ async function crawlWebsite({
 
         const currentUrl = queue.shift();
 
-        // Skip URLs already visited.
         if (visitedUrls.has(currentUrl)) {
             continue;
         }
 
-        // Mark the URL as visited.
         visitedUrls.add(currentUrl);
 
         console.log("\n--------------------------------------");
@@ -384,13 +375,11 @@ async function crawlWebsite({
         console.log("--------------------------------------");
 
         try {
-            // Open the page.
             await page.goto(currentUrl, {
                 waitUntil: crawlerConfig.waitUntil,
                 timeout: crawlerConfig.timeout
             });
 
-            // Get the actual URL after redirects.
             const finalUrl = normalizeUrl(
                 page.url(),
                 site,
@@ -402,7 +391,6 @@ async function crawlWebsite({
                 continue;
             }
 
-            // Avoid saving the same final page twice.
             if (finalUrl !== currentUrl && visitedUrls.has(finalUrl)) {
                 console.log("Page already visited after redirect. Skipping.");
                 continue;
@@ -410,15 +398,11 @@ async function crawlWebsite({
 
             visitedUrls.add(finalUrl);
 
-            // Do not crawl a login page as normal content.
             if (loginUrl && finalUrl === loginUrl) {
                 console.log("Login page detected. Skipping.");
                 continue;
             }
 
-            // Readiness checks below return as soon as page content is ready;
-            // avoid an unconditional delay on every page. Data listings use
-            // their table-specific readiness condition in waitForPageReady.
             await waitForPageReady(page, {
                 waitForStableContent: true,
                 waitForDashboardData: Boolean(
@@ -428,7 +412,6 @@ async function crawlWebsite({
             await siteHooks.afterPageReady?.({ page, site, pageUrl: finalUrl });
             await site.navigationTracker?.observeNavigation(page);
 
-            // Extract information from the current page.
             console.log("Extracting page information...");
 
             await siteHooks.beforeExtract?.({ page, site, pageUrl: finalUrl });
@@ -437,8 +420,13 @@ async function crawlWebsite({
                 ...(siteHooks.extractOptions || {})
             });
 
-            // Save JSON and prepare the screenshot path.
+            const existingRecord =
+                incrementalContext?.state?.urls?.[finalUrl] ||
+                incrementalContext?.state?.urls?.[currentUrl] ||
+                null;
+            const existingFolderName = existingRecord?.folderName || null;
             const nextPageNumber = pageCount + 1;
+            let savedFolderName = existingFolderName;
 
             const skipPageCapture = Boolean(
                 siteHooks.skipPageCapture?.({
@@ -458,6 +446,7 @@ async function crawlWebsite({
                     siteId: site.id,
                     pageNumber: nextPageNumber,
                     pageData,
+                    existingFolderName,
                     screenshotsEnabled: outputConfig.saveScreenshots,
                     navigationTracker: site.navigationTracker,
                     navigationContext: {
@@ -465,8 +454,8 @@ async function crawlWebsite({
                         requestedUrl: currentUrl
                     }
                 });
+                savedFolderName = path.basename(outputPaths.pageFolder);
 
-                // Save viewport screenshot.
                 if (outputConfig.saveScreenshots) {
                     await saveScreenshot(
                         page,
@@ -474,7 +463,6 @@ async function crawlWebsite({
                         { allowFontFallback: siteHooks.allowFontFallback !== false }
                     );
 
-                    // Extra screenshots only for forms that sit below the fold.
                     if (shouldCaptureFormScreenshots(outputConfig, site)) {
                         await captureFormScreenshots(
                             page,
@@ -489,10 +477,12 @@ async function crawlWebsite({
                 }
             }
 
-            pageCount++;
+            if (!existingFolderName) {
+                pageCount++;
+            }
 
             console.log(
-                `${site.name}: Page ${pageCount} saved successfully.`
+                `${site.name}: Page ${existingFolderName || pageCount} saved successfully.`
             );
 
             pageCount = await crawlDataDetailSidebarStates({
@@ -508,8 +498,6 @@ async function crawlWebsite({
                     siteHooks.supportsDataDetailSidebar
             });
 
-            // Tabs, accordions and modals for every site except those in
-            // crawler.interactions.excludeSites (admin has its own custom logic).
             let interactionLinks = [];
             if (!siteHooks.skipInteractiveCrawl?.({
                 site,
@@ -534,7 +522,13 @@ async function crawlWebsite({
                 interactionLinks = interactions.links;
             }
 
-            // Find links for the next crawling cycle.
+            incrementalContext?.onPageCrawled?.({
+                requestedUrl: currentUrl,
+                finalUrl,
+                folderName: savedFolderName,
+                nextPageNumber: pageCount + 1
+            });
+
             const links = [...(pageData.links || []), ...interactionLinks];
             const menuLinks = new Set(
                 (pageData.navigation || [])
@@ -548,12 +542,10 @@ async function crawlWebsite({
             );
 
             for (const link of links) {
-                // Ignore logout links.
                 if (isLogoutLink(link)) {
                     continue;
                 }
 
-                // Normalize and validate the link.
                 const normalizedLink = normalizeUrl(
                     link.href,
                     site,
@@ -589,12 +581,15 @@ async function crawlWebsite({
                     });
                 }
 
-                // Never add the login page to the crawl queue.
+                // Do not expand the queue from page links during --only runs
+                if (incrementalContext?.onlyMode) {
+                    continue;
+                }
+
                 if (loginUrl && normalizedLink === loginUrl) {
                     continue;
                 }
 
-                // Skip duplicate or already visited URLs.
                 if (
                     visitedUrls.has(normalizedLink) ||
                     queuedUrls.has(normalizedLink)
@@ -612,16 +607,22 @@ async function crawlWebsite({
                     continue;
                 }
 
-                // Add the new URL to the queue.
+                // In sitemap-planned incremental mode, skip URLs already known in the
+                // sitemap (they were already evaluated by buildCrawlPlan) or already ok.
+                if (isIncrementalPlan) {
+                    if (
+                        incrementalContext?.managedSitemapUrls?.has(normalizedLink) ||
+                        incrementalContext?.state?.urls?.[normalizedLink]?.status === "ok"
+                    ) {
+                        continue;
+                    }
+                }
+
                 queue.push(normalizedLink);
                 queuedUrls.add(normalizedLink);
-
             }
 
             console.log(`New links in queue: ${queue.length}`);
-
- 
-
         } catch (error) {
             const message = error && error.message
                 ? error.message
@@ -634,7 +635,7 @@ async function crawlWebsite({
                     `${site.name}: Skipping download response for ` +
                     `${currentUrl}: ${message}`
                 );
-            } else if (currentUrl === startUrl) {
+            } else if (!isIncrementalPlan && currentUrl === startUrl) {
                 throw new Error(
                     `${site.name}: Failed to crawl required start page ` +
                     `${currentUrl}: ${message}`
@@ -645,10 +646,13 @@ async function crawlWebsite({
                     `continuing with the next page: ${message}`
                 );
                 failedPages.push({ url: currentUrl, message });
+                incrementalContext?.onPageFailed?.({
+                    url: currentUrl,
+                    message
+                });
             }
         }
 
-        // Wait before opening the next page.
         if (
             queue.length > 0 &&
             crawlerConfig.delayBetweenPages > 0
