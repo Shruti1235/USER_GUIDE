@@ -52,7 +52,7 @@
     "sameDomainOnly": true,
     "incremental": {
       "enabled": true,
-      "sitemapDir": "sitemap",
+      "sitemapDir": "sitemap-snapshots",
       "stateDir": "crawler-state",
       "autoVersionBySiteCode": false,
       "fullCrawlEveryDays": 14,

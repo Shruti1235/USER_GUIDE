@@ -166,14 +166,20 @@ async function runCompareClausesWorkflow({ page, site, pageUrl }) {
     try {
         url = new URL(pageUrl);
     } catch {
-        return;
+        return false;
     }
 
+    const allowedHosts = new Set([
+        "www.nlproducts.net",
+        "www.govcon360.ai",
+        site?.parsedStartUrl?.hostname?.toLowerCase()
+    ].filter(Boolean));
+
     if (
-        url.hostname.toLowerCase() !== "www.nlproducts.net" ||
+        !allowedHosts.has(url.hostname.toLowerCase()) ||
         !COMPARE_CLAUSES_PATH.test(url.pathname)
     ) {
-        return;
+        return false;
     }
 
     console.log("Running public Compare Clauses workflow.");
@@ -204,6 +210,8 @@ async function runCompareClausesWorkflow({ page, site, pageUrl }) {
     }, null, { timeout: 15000, polling: 250 });
     await compareButton.click();
     await captureCompareState(page, site, "compared-clauses");
+
+    return true;
 }
 
 module.exports = {

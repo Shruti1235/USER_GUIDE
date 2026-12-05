@@ -56,11 +56,12 @@ async function capturePeopleState(page, site, captureLabel) {
         );
     }
 
+    const prefix = String(site.currentWorkflowPageNumber || 30).padStart(3, "0");
     const stateFolder = path.join(
         output.outputRoot,
         "public",
         "pages",
-        "030-people-workflow",
+        `${prefix}-people-workflow`,
         captureLabel
     );
     fs.mkdirSync(stateFolder, { recursive: true });
@@ -100,14 +101,20 @@ async function runPeopleVendorsWorkflow({ page, site, pageUrl }) {
     try {
         url = new URL(pageUrl);
     } catch {
-        return;
+        return false;
     }
 
+    const allowedHosts = new Set([
+        "www.nlproducts.net",
+        "www.govcon360.ai",
+        site?.parsedStartUrl?.hostname?.toLowerCase()
+    ].filter(Boolean));
+
     if (
-        url.hostname.toLowerCase() !== "www.nlproducts.net" ||
+        !allowedHosts.has(url.hostname.toLowerCase()) ||
         !PEOPLE_PATH.test(url.pathname)
     ) {
-        return;
+        return false;
     }
 
     console.log("Running public people Vendors workflow.");
@@ -123,6 +130,8 @@ async function runPeopleVendorsWorkflow({ page, site, pageUrl }) {
         });
         await waitForPageReady(page, { waitForStableContent: true });
     }
+
+    return true;
 }
 
 module.exports = {

@@ -15,7 +15,11 @@ const BLOCKED_PUBLIC_PATHS = new Set([
     "/data/solicitation/w912mvd230002/0000a39852304b0d950f8e7b688ffb3c",
     "/about/schedule-a-demo",
     "/solicitations",
-    "/data/vendor"
+    "/data/vendor",
+    "/cookie-policy",
+    "/privacy-policy",
+    "/terms-of-use",
+    "/accessibility"
 ]);
 
 function isPublicPortalHost(url, site) {
@@ -23,6 +27,7 @@ function isPublicPortalHost(url, site) {
     const configuredHost = site?.parsedStartUrl?.hostname?.toLowerCase();
     return (
         host === "www.nlproducts.net" ||
+        host === "www.govcon360.ai" ||
         (Boolean(configuredHost) && host === configuredHost)
     );
 }
@@ -227,12 +232,14 @@ function shouldCrawlUrl(pageUrl, { site } = {}) {
     try {
         const url = new URL(pageUrl);
         const pathname = url.pathname.replace(/\/+$/, "").toLowerCase();
-        if (
-            isPublicPortalHost(url, site) &&
-            BLOCKED_PUBLIC_PATHS.has(pathname)
-        ) {
-            console.log(`Skipping excluded public page: ${pageUrl}`);
-            return false;
+        if (isPublicPortalHost(url, site)) {
+            if (pathname === "" || BLOCKED_PUBLIC_PATHS.has(pathname)) {
+                console.log(`Skipping excluded public page: ${pageUrl}`);
+                return false;
+            }
+            if (url.searchParams.has("start")) {
+                return false;
+            }
         }
 
         const segments = pathname.split("/").filter(Boolean);
@@ -287,8 +294,11 @@ async function afterPageReady({ page, site, pageUrl }) {
     }
 
     try {
-        await runClausesWorkflow({ page, site, pageUrl });
-        if (/^\/data\/clauses\/?$/i.test(new URL(pageUrl).pathname)) {
+        const clausesSaved = await runClausesWorkflow({ page, site, pageUrl });
+        if (
+            clausesSaved !== false &&
+            /^\/data\/clauses\/?$/i.test(new URL(pageUrl).pathname)
+        ) {
             site.publicClausesWorkflowDone = true;
         }
     } catch (error) {
@@ -297,25 +307,28 @@ async function afterPageReady({ page, site, pageUrl }) {
             `continuing the page crawl: ${error.message || error}`
         );
     }
+
     try {
-        await runCompareClausesWorkflow({ page, site, pageUrl });
+        const compareSaved = await runCompareClausesWorkflow({ page, site, pageUrl });
+        if (
+            compareSaved !== false &&
+            /^\/data\/compare-clauses\/?$/i.test(new URL(pageUrl).pathname)
+        ) {
+            site.publicCompareClausesWorkflowDone = true;
+        }
     } catch (error) {
         console.warn(
             `Public Compare Clauses workflow failed on ${pageUrl}; ` +
             `continuing the page crawl: ${error.message || error}`
         );
-    } finally {
-        try {
-            if (/^\/data\/compare-clauses\/?$/i.test(new URL(pageUrl).pathname)) {
-                site.publicCompareClausesWorkflowDone = true;
-            }
-        } catch {
-            // Ignore invalid page URLs after the workflow attempt.
-        }
     }
+
     try {
-        await runPeopleVendorsWorkflow({ page, site, pageUrl });
-        if (/^\/data\/people\/?$/i.test(new URL(pageUrl).pathname)) {
+        const peopleSaved = await runPeopleVendorsWorkflow({ page, site, pageUrl });
+        if (
+            peopleSaved !== false &&
+            /^\/data\/people\/?$/i.test(new URL(pageUrl).pathname)
+        ) {
             site.publicPeopleWorkflowDone = true;
         }
     } catch (error) {
@@ -324,9 +337,13 @@ async function afterPageReady({ page, site, pageUrl }) {
             `continuing the page crawl: ${error.message || error}`
         );
     }
+
     try {
-        await runAwardsWorkflow({ page, site, pageUrl });
-        if (/^\/data\/awards\/?$/i.test(new URL(pageUrl).pathname)) {
+        const awardsSaved = await runAwardsWorkflow({ page, site, pageUrl });
+        if (
+            awardsSaved !== false &&
+            /^\/data\/awards\/?$/i.test(new URL(pageUrl).pathname)
+        ) {
             site.publicAwardsWorkflowDone = true;
         }
     } catch (error) {

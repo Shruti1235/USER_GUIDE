@@ -32,11 +32,12 @@ async function captureAwardsState(page, site, stateName, options = {}) {
         throw new Error("Public awards workflow output configuration is missing.");
     }
 
+    const prefix = String(site.currentWorkflowPageNumber || 24).padStart(3, "0");
     const stateFolder = path.join(
         output.outputRoot,
         "public",
         "pages",
-        "023-awards-workflow",
+        `${prefix}-awards-workflow`,
         stateName
     );
     fs.mkdirSync(stateFolder, { recursive: true });
@@ -79,14 +80,20 @@ async function runAwardsWorkflow({ page, site, pageUrl }) {
     try {
         url = new URL(pageUrl);
     } catch {
-        return;
+        return false;
     }
 
+    const allowedHosts = new Set([
+        "www.nlproducts.net",
+        "www.govcon360.ai",
+        site?.parsedStartUrl?.hostname?.toLowerCase()
+    ].filter(Boolean));
+
     if (
-        url.hostname.toLowerCase() !== "www.nlproducts.net" ||
+        !allowedHosts.has(url.hostname.toLowerCase()) ||
         !AWARDS_PATH.test(url.pathname)
     ) {
-        return;
+        return false;
     }
 
     console.log("Running public Awards workflow.");
@@ -116,6 +123,8 @@ async function runAwardsWorkflow({ page, site, pageUrl }) {
     await captureAwardsState(page, site, "awards-disclaimer", {
         topmostLayerOnly: true
     });
+
+    return true;
 }
 
 module.exports = {
