@@ -97,10 +97,17 @@ function buildCrawlPlan({
 }) {
     const incConfig = crawlerConfig.incremental || {};
     const currentLogicHash = computeSiteLogicHash(site.id);
+    const periodicFullDays =
+        incConfig.periodicFullRefreshDays ?? incConfig.fullCrawlEveryDays;
     const periodicFullDue = isPeriodicFullRefreshDue(
         state,
-        incConfig.periodicFullRefreshDays
+        periodicFullDays
     );
+    // Logic-change re-crawl follows config.json: it stays OFF when either
+    // autoVersionBySiteCode or recrawlOnLogicChange is set to false.
+    const logicRecrawlEnabled =
+        incConfig.recrawlOnLogicChange !== false &&
+        incConfig.autoVersionBySiteCode !== false;
     const onlySet = parseOnlyFilter(cliOptions.only, site, crawlerConfig);
 
     const loginUrl = site.loginUrl
@@ -159,7 +166,7 @@ function buildCrawlPlan({
         }
         if (periodicFullDue) {
             urlsToCrawl.push(url);
-            reasons[url] = `periodic full refresh (${incConfig.periodicFullRefreshDays}d elapsed)`;
+            reasons[url] = `periodic full refresh (${periodicFullDays}d elapsed)`;
             continue;
         }
         if (cliOptions.force) {
@@ -186,7 +193,7 @@ function buildCrawlPlan({
             continue;
         }
         if (
-            incConfig.recrawlOnLogicChange !== false &&
+            logicRecrawlEnabled &&
             record.logicVersion &&
             record.logicVersion !== currentLogicHash
         ) {
@@ -231,7 +238,7 @@ function buildCrawlPlan({
                     urlsToCrawl.push(savedUrl);
                     reasons[savedUrl] = "output folder missing on disk (discovered URL)";
                 } else if (
-                    incConfig.recrawlOnLogicChange !== false &&
+                    logicRecrawlEnabled &&
                     record.logicVersion &&
                     record.logicVersion !== currentLogicHash
                 ) {
@@ -252,6 +259,7 @@ function buildCrawlPlan({
         reasons,
         verifyOnlyUrls,
         currentLogicHash,
+        logicRecrawlEnabled,
         periodicFullDue
     };
 }

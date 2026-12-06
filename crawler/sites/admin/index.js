@@ -1111,6 +1111,7 @@ async function runAdminCrawler(cliOptions = {}) {
             crawlerConfig: config.crawler,
             outputConfig: config.output,
             cliOptions,
+            workflowDriven: true,
             runDefaultCrawl: () => crawlAdminWorkflows(
                 browserData.page,
                 site,

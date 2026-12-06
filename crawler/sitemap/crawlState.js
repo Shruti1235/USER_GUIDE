@@ -183,7 +183,69 @@ function saveCrawlState(stateDir, outputFolder, siteId, state) {
     fs.renameSync(tempPath, filePath);
 }
 
+/**
+ * Decides whether the forgot-password workflow may run. The workflow asks the site to send
+ * a real reset email, so it must not repeat on every crawl.
+ *   - --forgot always runs it.
+ *   - Already captured and the manual images are unchanged: skip.
+ *   - Email requested recently but the workflow never finished: skip during the cooldown.
+ *   - Never run here, but output/<site>/forgot-password already holds a completed capture
+ *     (older crawls): adopt it instead of sending another email.
+ */
+function decideForgotPassword(site, outputRoot, cooldownMinutes = 60, nowMs = Date.now()) {
+    const cli = site.cliOptions || {};
+    const state = site.crawlState;
+    if (!state) return { run: true, reason: "no crawl state available" };
+    if (cli.forceForgot) return { run: true, reason: "--forgot was passed" };
+
+    const fp = state.forgotPassword || (state.forgotPassword = {
+        status: "never_run",
+        emailSubmittedAt: null,
+        completedAt: null,
+        manualImagesHash: null
+    });
+    const currentHash = getManualForgotPasswordHash(site.id);
+    const cooldownMs = Math.max(0, Number(cooldownMinutes) || 0) * 60 * 1000;
+
+    if (fp.status === "ok") {
+        if (fp.manualImagesHash === currentHash) {
+            return { run: false, reason: "already captured and manual images are unchanged" };
+        }
+        return { run: true, reason: "manual images changed since the last capture" };
+    }
+
+    if (fp.status === "submitted") {
+        const since = Date.parse(fp.emailSubmittedAt || "");
+        if (Number.isFinite(since) && nowMs - since < cooldownMs) {
+            const minutes = Math.round((nowMs - since) / 60000);
+            return {
+                run: false,
+                reason: `a reset email was requested ${minutes} min ago (cooldown ${cooldownMinutes} min)`
+            };
+        }
+        return { run: true, reason: "the previous attempt did not finish" };
+    }
+
+    const flowFile = path.join(outputRoot, site.id, "forgot-password", "forgot-password-flow.json");
+    if (fs.existsSync(flowFile)) {
+        try {
+            const flow = JSON.parse(fs.readFileSync(flowFile, "utf8"));
+            if (flow.status === "completed") {
+                fp.status = "ok";
+                fp.completedAt = fp.completedAt || new Date().toISOString();
+                fp.manualImagesHash = currentHash;
+                site.persistCrawlState?.();
+                return { run: false, reason: "an earlier capture already exists in output (adopted)" };
+            }
+        } catch {
+            // Unreadable flow file: fall through and run the workflow.
+        }
+    }
+    return { run: true, reason: "first run for this site" };
+}
+
 module.exports = {
+    decideForgotPassword,
     isSafeFolderName,
     acquireSiteLock,
     loadCrawlState,

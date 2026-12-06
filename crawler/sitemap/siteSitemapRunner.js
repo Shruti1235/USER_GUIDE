@@ -31,6 +31,7 @@ async function runWithSitemapSupport({
     outputConfig,
     siteHooks = {},
     cliOptions = {},
+    workflowDriven = false,
     runDefaultCrawl
 }) {
     const outputFolder = outputConfig.folder || "output";
@@ -188,6 +189,28 @@ async function runWithSitemapSupport({
     }
 
     await runDefaultCrawl(incrementalContext);
+
+    // Workflow-driven sites (admin) do not report pages one by one. When the whole
+    // workflow set finished without an error, record the planned URLs as crawled so the
+    // next run only repeats the workflows when the sitemap changes (or on --force/--full).
+    if (workflowDriven) {
+        const nowIso = new Date().toISOString();
+        for (const url of plan.urlsToCrawl) {
+            const entry = plan.eligibleMap.get(url) || {};
+            const previous = state.urls[url] || {};
+            state.urls[url] = {
+                ...previous,
+                source: plan.eligibleMap.has(url) ? "sitemap" : (previous.source || "discovered"),
+                lastmod: entry.lastmod || previous.lastmod || null,
+                crawledAt: nowIso,
+                lastCheckedAt: nowIso,
+                status: "ok",
+                folderName: "__workflow__",
+                logicVersion: plan.currentLogicHash
+            };
+        }
+        site.persistCrawlState?.();
+    }
 
     if (isFullMode) {
         state.lastFullCrawlAt = new Date().toISOString();
