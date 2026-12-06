@@ -1,8 +1,34 @@
 const { acceptCookieConsent } = require("./cookieConsent");
 
+const DEFAULT_EXCLUDED_SELECTORS = [
+    "header",
+    "[role='banner']",
+    "footer",
+    "[role='contentinfo']",
+    "#banner",
+    "#footer",
+    "nav.navbar",
+    ".site-header",
+    ".site-footer",
+    "[class*='site-header' i]",
+    "[class*='site-footer' i]",
+    "[id*='header' i]",
+    "[id*='footer' i]",
+    "[class*='global-header' i]",
+    "[class*='global-footer' i]",
+    "[id*='CookiesBanner' i]",
+    "[class*='cookie-banner' i]",
+    "[class*='cookies-banner' i]",
+    ".floating-triggers-container",
+    "[class*='accessibility-menu' i]",
+    "[id*='accessibility' i]",
+    "a[href='#main-content']",
+    ".skip-to-main"
+];
+
 async function extractPageData(page, options = {}) {
     await acceptCookieConsent(page);
-    return await page.evaluate((evaluationOptions) => {
+    return await page.evaluate(({ evaluationOptions, defaultExcludedSelectors }) => {
         const MODAL_ROOT_SELECTOR = [
             ".modal.show",
             ".modal[style*='display: block']",
@@ -55,18 +81,44 @@ async function extractPageData(page, options = {}) {
             ? findTopmostModalRoot()
             : null;
         const extractionRoot = modalRoot || document;
-        const excludedSelectors = Array.isArray(evaluationOptions?.excludeSelectors)
+        const customExcluded = Array.isArray(evaluationOptions?.excludeSelectors)
             ? evaluationOptions.excludeSelectors
             : [];
+        const excludedSelectors = evaluationOptions?.includeHeaderFooter
+            ? customExcluded
+            : Array.from(new Set([...defaultExcludedSelectors, ...customExcluded]));
 
-        function isExcluded(element) {
-            return excludedSelectors.some(selector => {
-                try {
-                    return element.matches(selector) || element.closest(selector);
-                } catch {
+        function isInsideMainContent(element) {
+            return Boolean(element.closest("main, [role='main'], #main-content, #content"));
+        }
+
+        function matchesChromeSelector(element, selector) {
+            try {
+                const matched = element.matches(selector)
+                    ? element
+                    : element.closest(selector);
+                if (!matched) return false;
+                if (
+                    !evaluationOptions?.includeHeaderFooter &&
+                    defaultExcludedSelectors.includes(selector) &&
+                    isInsideMainContent(matched) &&
+                    !matched.matches("main, [role='main'], #main-content, #content")
+                ) {
                     return false;
                 }
-            });
+                return true;
+            } catch {
+                return false;
+            }
+        }
+
+        function isExcluded(element) {
+            if (element.closest("script, style, noscript, template")) {
+                return true;
+            }
+            return excludedSelectors.some(selector =>
+                matchesChromeSelector(element, selector)
+            );
         }
 
         function getVisibleElements(selector) {
@@ -74,14 +126,12 @@ async function extractPageData(page, options = {}) {
                 .filter(element => !isExcluded(element));
         }
 
-        // Helper: Get clean text from an element.
         function getText(element) {
-            return element?.innerText
-                ?.replace(/\s+/g, " ")
-                .trim() || "";
+            return (element?.innerText || element?.textContent || "")
+                .replace(/\s+/g, " ")
+                .trim();
         }
 
-        // Helper: Get an element's useful attributes.
         function getAttributes(element) {
             return {
                 id: element.id || null,
@@ -106,36 +156,28 @@ async function extractPageData(page, options = {}) {
             description:
                 extractionRoot.querySelector('meta[name="description"]')
                     ?.content || null,
-
             keywords:
                 extractionRoot.querySelector('meta[name="keywords"]')
                     ?.content || null,
-
             author:
                 extractionRoot.querySelector('meta[name="author"]')
                     ?.content || null,
-
             canonical:
                 extractionRoot.querySelector('link[rel="canonical"]')
                     ?.href || null,
-
             robots:
                 extractionRoot.querySelector('meta[name="robots"]')
                     ?.content || null,
-
             openGraph: {
                 title:
                     extractionRoot.querySelector('meta[property="og:title"]')
                         ?.content || null,
-
                 description:
                     extractionRoot.querySelector('meta[property="og:description"]')
                         ?.content || null,
-
                 image:
                     extractionRoot.querySelector('meta[property="og:image"]')
                         ?.content || null,
-
                 url:
                     extractionRoot.querySelector('meta[property="og:url"]')
                         ?.content || null
@@ -153,11 +195,10 @@ async function extractPageData(page, options = {}) {
         const paragraphs = getVisibleElements("p").map(element => getText(element))
             .filter(Boolean);
 
-        // 5. NAVIGATION MENUS
+        // 5. NAVIGATION MENUS (in-content navs only; header/footer navs excluded)
         const navigation = getVisibleElements("nav, [role='navigation']").map(nav => ({
             ...getAttributes(nav),
             text: getText(nav),
-
             links: Array.from(nav.querySelectorAll("a"))
                 .filter(link => !isExcluded(link))
                 .map(link => ({
@@ -176,7 +217,7 @@ async function extractPageData(page, options = {}) {
             ...getAttributes(element)
         })).filter(section => section.text);
 
-        // 7. ALL LINKS
+        // 7. CONTENT LINKS (excludes header/footer links in saved JSON)
         const links = getVisibleElements("a[href]").map(link => ({
             text: getText(link),
             href: link.href,
@@ -184,6 +225,17 @@ async function extractPageData(page, options = {}) {
             rel: link.rel || null,
             ...getAttributes(link)
         }));
+
+        // 7b. ALL DISCOVERED LINKS (non-enumerable so JSON.stringify omits it,
+        // while crawlerEngine.js still harvests header/footer links for crawling)
+        const allDiscoveredLinks = Array.from(extractionRoot.querySelectorAll("a[href]"))
+            .map(link => ({
+                text: getText(link),
+                href: link.href,
+                target: link.target || null,
+                rel: link.rel || null,
+                ...getAttributes(link)
+            }));
 
         // 8. CLICKABLE ELEMENTS
         const clickableElements = getVisibleElements(
@@ -227,7 +279,6 @@ async function extractPageData(page, options = {}) {
             action: form.action || null,
             method: form.method || "get",
             ...getAttributes(form),
-
             fields: Array.from(
                 form.querySelectorAll("input, textarea, select")
             ).filter(field => !isExcluded(field)).map(field => ({
@@ -247,8 +298,7 @@ async function extractPageData(page, options = {}) {
             }))
         }));
 
-        // 10. INPUT FIELDS OUTSIDE OR INSIDE FORMS
-        // Never collect field.value.
+        // 10. INPUT FIELDS
         const inputs = getVisibleElements("input, textarea, select").map(field => ({
             tag: field.tagName.toLowerCase(),
             type: field.type || null,
@@ -272,16 +322,12 @@ async function extractPageData(page, options = {}) {
         }));
 
         // 12. TABLES
-        // Collect table structure and visible cell text.
-        // No row selection or record-link filtering.
         const tables = getVisibleElements("table").map((table, tableIndex) => ({
             index: tableIndex + 1,
             ...getAttributes(table),
-
             headers: Array.from(
                 table.querySelectorAll("thead th")
             ).map(header => getText(header)),
-
             rows: Array.from(
                 table.querySelectorAll("tr")
             ).map(row => ({
@@ -294,20 +340,16 @@ async function extractPageData(page, options = {}) {
         // 13. ACCESSIBILITY INFORMATION
         const accessibility = {
             landmarks: getVisibleElements(
-                "header, nav, main, footer, aside, " +
-                "[role='banner'], [role='main'], " +
-                "[role='contentinfo'], [role='complementary']"
+                "nav, main, aside, [role='main'], [role='complementary']"
             ).map(element => ({
                 tag: element.tagName.toLowerCase(),
                 role: element.getAttribute("role"),
                 ariaLabel: element.getAttribute("aria-label"),
                 text: getText(element).slice(0, 1000)
             })),
-
             elementsWithoutAlt: getVisibleElements("img:not([alt])").map(image => ({
                 src: image.src || null
             })),
-
             buttonsWithoutAccessibleName: getVisibleElements("button").filter(button =>
                 !getText(button) &&
                 !button.getAttribute("aria-label") &&
@@ -329,7 +371,6 @@ async function extractPageData(page, options = {}) {
         });
 
         // 14b. FAQ / ACCORDION ITEMS
-        // Read questions and answers straight from the DOM so nothing has to be clicked open.
         const faqs = [];
         getVisibleElements("details").forEach(item => {
             const question = getText(item.querySelector("summary"));
@@ -352,17 +393,39 @@ async function extractPageData(page, options = {}) {
             if (question) faqs.push({ question, answer });
         });
 
-        // 15. PAGE TEXT
-        const pageTextRoot = (modalRoot || document.body).cloneNode(true);
+        // 15. PAGE TEXT (excludes header, footer, scripts, styles, and hidden chrome)
+        const sourceRoot = modalRoot ||
+            document.querySelector("main, [role='main'], #main-content") ||
+            document.body;
+        const pageTextRoot = sourceRoot.cloneNode(true);
+        pageTextRoot
+            .querySelectorAll("script, style, noscript, template, svg, [hidden], [aria-hidden='true']")
+            .forEach(element => element.remove());
         for (const selector of excludedSelectors) {
             try {
-                pageTextRoot.querySelectorAll(selector)
-                    .forEach(element => element.remove());
+                pageTextRoot.querySelectorAll(selector).forEach(element => {
+                    if (
+                        !evaluationOptions?.includeHeaderFooter &&
+                        defaultExcludedSelectors.includes(selector) &&
+                        sourceRoot !== document.body &&
+                        !element.matches("main, [role='main'], #main-content, #content")
+                    ) {
+                        return;
+                    }
+                    element.remove();
+                });
             } catch {}
         }
-        const pageText = getText(pageTextRoot);
+        let pageText = (pageTextRoot.textContent || "")
+            .replace(/\s+/g, " ")
+            .trim();
+        if (!pageText) {
+            pageText = [
+                ...headings.map(h => h.text),
+                ...paragraphs
+            ].join(" ").replace(/\s+/g, " ").trim();
+        }
 
-        // Return all extracted information.
         return {
             pageInfo,
             seo,
@@ -372,6 +435,7 @@ async function extractPageData(page, options = {}) {
             navigation,
             sections,
             links,
+            allDiscoveredLinks,
             clickableElements,
             forms,
             inputs,
@@ -381,7 +445,21 @@ async function extractPageData(page, options = {}) {
             accessibility,
             structuredData
         };
-    }, options);
+    }, {
+        evaluationOptions: options,
+        defaultExcludedSelectors: DEFAULT_EXCLUDED_SELECTORS
+    }).then(data => {
+        if (data && Array.isArray(data.allDiscoveredLinks)) {
+            const allLinks = data.allDiscoveredLinks;
+            delete data.allDiscoveredLinks;
+            Object.defineProperty(data, "allDiscoveredLinks", {
+                value: allLinks,
+                enumerable: false,
+                configurable: true
+            });
+        }
+        return data;
+    });
 }
 
 module.exports = {

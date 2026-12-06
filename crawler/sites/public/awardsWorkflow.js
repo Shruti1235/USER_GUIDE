@@ -22,7 +22,6 @@ async function firstVisible(locator) {
 
 async function captureAwardsState(page, site, stateName, options = {}) {
     const pageData = await extractPageData(page, {
-        excludeSelectors: ["footer", "[role='contentinfo']"],
         ...options
     });
     pageData.captureLabel = `awards-${stateName}`;
@@ -33,11 +32,14 @@ async function captureAwardsState(page, site, stateName, options = {}) {
     }
 
     const prefix = String(site.currentWorkflowPageNumber || 24).padStart(3, "0");
+    const workflowFolderName = `${prefix}-awards-workflow`;
+    site.lastWorkflowFolderName = workflowFolderName;
+
     const stateFolder = path.join(
         output.outputRoot,
         "public",
         "pages",
-        `${prefix}-awards-workflow`,
+        workflowFolderName,
         stateName
     );
     fs.mkdirSync(stateFolder, { recursive: true });
@@ -103,9 +105,10 @@ async function runAwardsWorkflow({ page, site, pageUrl }) {
         page.locator(DEPARTMENT_OF_DEFENSE_INFO)
     );
     if (!disclaimerIcon) {
-        throw new Error(
-            "Public awards workflow could not find the Department Of Defense disclaimer icon."
+        console.warn(
+            "Public awards workflow: Department Of Defense disclaimer icon not visible; keeping base awards state only."
         );
+        return true;
     }
 
     await disclaimerIcon.click();

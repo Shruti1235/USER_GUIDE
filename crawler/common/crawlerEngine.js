@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const fs = require("fs");
 const path = require("path");
 
 const {
@@ -260,9 +261,7 @@ async function crawlDataDetailSidebarStates({
         }
         await waitForPageReady(page, { waitForStableContent: true });
 
-        const pageData = await extractPageData(page, {
-            excludeSelectors: ["footer", "[role='contentinfo']"]
-        });
+        const pageData = await extractPageData(page);
         const visibleText = (await page.locator("body").innerText())
             .replace(/\s+/g, " ")
             .trim();
@@ -352,8 +351,28 @@ async function crawlWebsite({
     const queuedUrls = new Set(initialUrls);
     const visitedUrls = new Set();
 
-    let pageCount = incrementalContext
-        ? Math.max(0, (incrementalContext.state.nextPageNumber || 1) - 1)
+    const sitePagesRoot = path.join(outputRoot, site.id, "pages");
+    function getNextAvailablePageNumber() {
+        const usedNumbers = new Set();
+        if (fs.existsSync(sitePagesRoot)) {
+            for (const entry of fs.readdirSync(sitePagesRoot, { withFileTypes: true })) {
+                if (!entry.isDirectory()) continue;
+                const match = entry.name.match(/^(\d+)-/);
+                if (match) {
+                    usedNumbers.add(Number(match[1]));
+                }
+            }
+        }
+        let candidate = 1;
+        while (usedNumbers.has(candidate)) {
+            candidate++;
+        }
+        return candidate;
+    }
+
+    let pageCount = fs.existsSync(sitePagesRoot)
+        ? fs.readdirSync(sitePagesRoot, { withFileTypes: true })
+            .filter(d => d.isDirectory() && /^(\d+)-/.test(d.name)).length
         : 0;
     const failedPages = [];
 
@@ -382,11 +401,9 @@ async function crawlWebsite({
         console.log(`Crawling page: ${currentUrl}`);
         console.log("--------------------------------------");
 
-        const preExistingRecord =
-            incrementalContext?.state?.urls?.[currentUrl] || null;
-        const reservedNumberForAttempt =
-            preExistingRecord?.reservedPageNumber || (pageCount + 1);
+        const reservedNumberForAttempt = getNextAvailablePageNumber();
         site.currentWorkflowPageNumber = reservedNumberForAttempt;
+        site.lastWorkflowFolderName = null;
 
         try {
             const response = await page.goto(currentUrl, {
@@ -424,9 +441,16 @@ async function crawlWebsite({
                 incrementalContext?.state?.urls?.[finalUrl] ||
                 incrementalContext?.state?.urls?.[currentUrl] ||
                 null;
-            const existingFolderName = existingRecord?.folderName || null;
-            const assignedPageNumber =
-                existingRecord?.reservedPageNumber || reservedNumberForAttempt;
+            const rawExistingFolder = existingRecord?.folderName || null;
+            const existingFolderName =
+                rawExistingFolder &&
+                rawExistingFolder !== "__workflow__" &&
+                fs.existsSync(path.join(sitePagesRoot, rawExistingFolder))
+                    ? rawExistingFolder
+                    : null;
+            const assignedPageNumber = existingFolderName
+                ? Number((existingFolderName.match(/^(\d+)-/) || [])[1]) || reservedNumberForAttempt
+                : reservedNumberForAttempt;
             site.currentWorkflowPageNumber = assignedPageNumber;
 
             const isVerifyOnly =
@@ -442,7 +466,6 @@ async function crawlWebsite({
 
             if (isVerifyOnly) {
                 const probeData = await extractPageData(page, {
-                    excludeSelectors: ["footer", "[role='contentinfo']"],
                     ...(siteHooks.extractOptions || {})
                 });
                 const probeHash = computeContentHash(probeData);
@@ -469,7 +492,6 @@ async function crawlWebsite({
 
             await siteHooks.beforeExtract?.({ page, site, pageUrl: finalUrl });
             const pageData = await extractPageData(page, {
-                excludeSelectors: ["footer", "[role='contentinfo']"],
                 ...(siteHooks.extractOptions || {})
             });
             const contentHash = computeContentHash(pageData);
@@ -484,16 +506,25 @@ async function crawlWebsite({
                 })
             );
             if (skipPageCapture) {
-                savedFolderName = existingFolderName || "__workflow__";
+                const detectedWorkflowFolder =
+                    site.lastWorkflowFolderName ||
+                    (fs.existsSync(sitePagesRoot)
+                        ? fs.readdirSync(sitePagesRoot)
+                            .find(name => name.startsWith(`${String(assignedPageNumber).padStart(3, "0")}-`))
+                        : null);
+                savedFolderName = existingFolderName || detectedWorkflowFolder || "__workflow__";
                 console.log(
                     `${site.name}: Default capture skipped because the ` +
                     "site workflow saved this page."
                 );
             } else {
+                const fallbackPageNumber = existingFolderName
+                    ? assignedPageNumber
+                    : getNextAvailablePageNumber();
                 const outputPaths = savePageOutput({
                     outputRoot,
                     siteId: site.id,
-                    pageNumber: assignedPageNumber,
+                    pageNumber: fallbackPageNumber,
                     pageData,
                     existingFolderName,
                     screenshotsEnabled: outputConfig.saveScreenshots,
@@ -526,12 +557,12 @@ async function crawlWebsite({
                 }
             }
 
-            if (!existingFolderName && !existingRecord?.reservedPageNumber) {
+            if (!existingFolderName) {
                 pageCount++;
             }
 
             console.log(
-                `${site.name}: Page ${existingFolderName || assignedPageNumber} saved successfully.`
+                `${site.name}: Page ${savedFolderName !== "__workflow__" ? savedFolderName : assignedPageNumber} saved successfully.`
             );
 
             pageCount = await crawlDataDetailSidebarStates({
@@ -575,13 +606,16 @@ async function crawlWebsite({
                 requestedUrl: currentUrl,
                 finalUrl,
                 folderName: savedFolderName,
-                nextPageNumber: pageCount + 1,
+                nextPageNumber: getNextAvailablePageNumber(),
                 contentHash,
                 etag,
                 lastModified
             });
 
-            const links = [...(pageData.links || []), ...interactionLinks];
+            const links = [
+                ...(pageData.allDiscoveredLinks || pageData.links || []),
+                ...interactionLinks
+            ];
             const menuLinks = new Set(
                 (pageData.navigation || [])
                     .flatMap(navigation => navigation.links || [])
@@ -690,10 +724,7 @@ async function crawlWebsite({
                     `${currentUrl}: ${message}`
                 );
             } else {
-                const isFirstFailureSlot = !preExistingRecord?.reservedPageNumber;
-                if (isFirstFailureSlot) {
-                    pageCount++;
-                }
+                pageCount++;
                 console.warn(
                     `${site.name}: Failed to crawl ${currentUrl} ` +
                     `(reserved slot #${reservedNumberForAttempt}); ` +
@@ -704,7 +735,7 @@ async function crawlWebsite({
                     url: currentUrl,
                     message,
                     reservedPageNumber: reservedNumberForAttempt,
-                    nextPageNumber: pageCount + 1
+                    nextPageNumber: getNextAvailablePageNumber()
                 });
             }
         }

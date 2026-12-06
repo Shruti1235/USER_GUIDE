@@ -80,11 +80,12 @@ async function captureCompareState(page, site, stateName) {
         );
     }
 
+    const prefix = String(site.currentWorkflowPageNumber || 33).padStart(3, "0");
     const stateFolder = path.join(
         output.outputRoot,
         "public",
         "pages",
-        "032-compare-clauses-workflow",
+        `${prefix}-compare-clauses-workflow`,
         stateName
     );
     fs.mkdirSync(stateFolder, { recursive: true });
