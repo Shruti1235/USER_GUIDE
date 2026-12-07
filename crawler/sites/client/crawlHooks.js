@@ -19,18 +19,18 @@ const {
     isClientMyPartnersPage,
     runClientMyPartnersWorkflow
 } = require("./myPartnersWorkflow");
-
+ 
 const CLIENT_FILTER_PAGE_PATHS = new Set([
     "/find-and-nurture",
     "/procurement-notices",
     "/sam.gov-leads",
     "/recompetes"
 ]);
-
+ 
 function waitForDashboardData(pageUrl) {
     return /^\/dashboard\/?$/.test(new URL(pageUrl).pathname);
 }
-
+ 
 function supportsDataDetailSidebar(pageUrl) {
     let parsedUrl;
     try {
@@ -40,7 +40,7 @@ function supportsDataDetailSidebar(pageUrl) {
     }
     return getClientDataDetailEndpoint(parsedUrl.href) !== null;
 }
-
+ 
 function supportsClientDataDetailSidebar(pageUrl, { site } = {}) {
     const leadListing = getClientLeadListingPage(pageUrl);
     if ((isClientAwardsPage(pageUrl) && (
@@ -57,7 +57,7 @@ function supportsClientDataDetailSidebar(pageUrl, { site } = {}) {
     }
     return supportsDataDetailSidebar(pageUrl);
 }
-
+ 
 function getClientDataDetailEndpoint(pageUrl) {
     try {
         const url = new URL(pageUrl);
@@ -73,7 +73,7 @@ function getClientDataDetailEndpoint(pageUrl) {
         return null;
     }
 }
-
+ 
 function isClientWageDeterminationDetail(pageUrl) {
     try {
         const url = new URL(pageUrl);
@@ -87,7 +87,7 @@ function isClientWageDeterminationDetail(pageUrl) {
         return false;
     }
 }
-
+ 
 function isClientSavedFilterUrl(pageUrl) {
     try {
         const url = new URL(pageUrl);
@@ -98,7 +98,7 @@ function isClientSavedFilterUrl(pageUrl) {
         return false;
     }
 }
-
+ 
 function isClientNotificationsQueryUrl(pageUrl) {
     try {
         const url = new URL(pageUrl);
@@ -109,7 +109,7 @@ function isClientNotificationsQueryUrl(pageUrl) {
         return false;
     }
 }
-
+ 
 function isClientDataRecordDetail(pageUrl) {
     try {
         const url = new URL(pageUrl);
@@ -125,12 +125,12 @@ function isClientDataRecordDetail(pageUrl) {
         return false;
     }
 }
-
+ 
 function shouldCrawlUrl(pageUrl, { site } = {}) {
     if (isClientNotificationsQueryUrl(pageUrl)) {
         return false;
     }
-
+ 
     if (site && isClientWageDeterminationDetail(pageUrl)) {
         if (site.clientWageDeterminationDetailSeen) {
             return false;
@@ -138,17 +138,17 @@ function shouldCrawlUrl(pageUrl, { site } = {}) {
         site.clientWageDeterminationDetailSeen = true;
         return true;
     }
-
+ 
     // Keep category pages and one-ID record URLs crawlable. Exclude only URLs
     // that continue beneath that record ID, which can create repeated captures.
     if (isClientDataRecordDetail(pageUrl)) {
         return false;
     }
-
+ 
     if (isClientSavedFilterUrl(pageUrl)) {
         return false;
     }
-
+ 
     const endpoint = getClientDataDetailEndpoint(pageUrl);
     if (endpoint && site) {
         // Capture one representative detail record per resource type (for
@@ -160,7 +160,7 @@ function shouldCrawlUrl(pageUrl, { site } = {}) {
     }
     return true;
 }
-
+ 
 async function waitForClientFilterPageReady(page, pageUrl) {
     const pathname = new URL(pageUrl).pathname.replace(/\/+$/, "").toLowerCase();
     // Lead listing pages use their own workflow readiness checks. This shared
@@ -169,51 +169,51 @@ async function waitForClientFilterPageReady(page, pageUrl) {
         !CLIENT_FILTER_PAGE_PATHS.has(pathname)) {
         return;
     }
-
+ 
     console.log("Waiting for Client filter data to finish loading...");
-
+ 
     await page.waitForFunction(() => {
         const filterContainer = document.querySelector(
             ".main-section-area.find-nurture " +
             ".tab-pane.active.show #filter-container"
         );
-
+ 
         if (!filterContainer) {
             return false;
         }
-
+ 
         const rows = Array.from(
             filterContainer.querySelectorAll(".filter-row")
         );
-
+ 
         if (rows.length === 0) {
             return false;
         }
-
+ 
         const hasVisibleControl = row =>
             Array.from(
                 row.querySelectorAll("input, select, .select2-container")
             ).some(control => {
                 const style = window.getComputedStyle(control);
-
+ 
                 return (
                     style.display !== "none" &&
                     style.visibility !== "hidden" &&
                     control.getClientRects().length > 0
                 );
             });
-
+ 
         return rows.every(hasVisibleControl);
     }, undefined, {
         timeout: 45000
     });
-
+ 
     console.log("Client filter data loaded successfully.");
 }
-
+ 
 async function afterPageReady({ page, pageUrl, site }) {
     await waitForClientFilterPageReady(page, pageUrl);
-
+ 
     if (isClientWageDeterminationDetail(pageUrl)) {
         site.clientWageDeterminationDetailSeen = true;
     }
@@ -223,7 +223,7 @@ async function afterPageReady({ page, pageUrl, site }) {
         site.clientDataDetailEndpoints.add(endpoint);
     }
 }
-
+ 
 async function beforeExtract({ page, pageUrl, site }) {
     await runClientAwardsWorkflow({ page, site, pageUrl });
     await runClientLeadWorkspaceWorkflow({ page, site, pageUrl });
@@ -232,7 +232,7 @@ async function beforeExtract({ page, pageUrl, site }) {
     await runClientPartnerFinderWorkflow({ page, site, pageUrl });
     await runClientMyPartnersWorkflow({ page, site, pageUrl });
 }
-
+ 
 function skipPageCapture({ pageUrl, site }) {
     const leadListing = getClientLeadListingPage(pageUrl);
     const partnerFinder = isClientPartnerFinderPage(pageUrl);
@@ -259,7 +259,7 @@ function skipPageCapture({ pageUrl, site }) {
             site?.clientMyPartnersWorkflowCaptureFailed === true
         ));
 }
-
+ 
 function skipInteractiveCrawl({ pageUrl, site }) {
     const leadListing = getClientLeadListingPage(pageUrl);
     const partnerFinder = isClientPartnerFinderPage(pageUrl);
@@ -286,7 +286,7 @@ function skipInteractiveCrawl({ pageUrl, site }) {
             site?.clientMyPartnersWorkflowCaptureFailed === true
         ));
 }
-
+ 
 const clientCrawlHooks = {
     waitForDashboardData,
     shouldCrawlUrl,
@@ -296,7 +296,8 @@ const clientCrawlHooks = {
     skipPageCapture,
     skipInteractiveCrawl
 };
-
+ 
 module.exports = {
     clientCrawlHooks
 };
+ 
