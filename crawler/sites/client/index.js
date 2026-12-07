@@ -1,4 +1,5 @@
 
+const path = require("path");
 const {
     loadConfig,
     resolveWebsiteConfig
@@ -9,6 +10,31 @@ const { loginClient } = require("./login");
 const { crawlWebsite } = require("../../common/crawlerEngine");
 const { createNavigationTracker } = require("../../navigationTracker");
 const { clientCrawlHooks } = require("./crawlHooks");
+const {
+    organizeClientWorkflowOutput,
+    startClientWorkflowOutputOrganizer
+} = require("./workflowOutput");
+
+function installClientNavigationRetry(page) {
+    const goto = page.goto.bind(page);
+    page.goto = async (url, options) => {
+        for (let attempt = 1; ; attempt++) {
+            try {
+                return await goto(url, options);
+            } catch (error) {
+                const message = error?.message || String(error);
+                const transientNavigationError =
+                    /net::ERR_(?:NAME_NOT_RESOLVED|NETWORK_CHANGED|INTERNET_DISCONNECTED|CONNECTION_RESET|CONNECTION_CLOSED)/i.test(message) ||
+                    /Timeout \d+ms exceeded/i.test(message);
+                if (attempt >= 2 || !transientNavigationError) throw error;
+                console.warn(
+                    `Client navigation failed temporarily; retrying once: ${url} (${message})`
+                );
+                await page.waitForTimeout(1000);
+            }
+        }
+    };
+}
 
 async function runClientCrawler() {
     const config = loadConfig();
@@ -29,6 +55,7 @@ async function runClientCrawler() {
     );
 
     let browser;
+    let stopOutputOrganizer;
 
     try {
         console.log("\n========== CLIENT CRAWLER ==========");
@@ -47,8 +74,22 @@ async function runClientCrawler() {
             config.crawler,
             config.output
         );
+        installClientNavigationRetry(browserData.page);
 
         // Step 2: Crawl from the detected post-login URL
+        const outputRoot = path.resolve(
+            process.cwd(),
+            config.output.folder || "output"
+        );
+        site.clientOutputConfig = { outputRoot };
+        site.clientWorkflowRunStartedAt = Date.now();
+        stopOutputOrganizer = startClientWorkflowOutputOrganizer({
+            outputRoot,
+            navigationTracker: site.navigationTracker,
+            site,
+            screenshotsEnabled: config.output.saveScreenshots !== false
+        });
+
         await crawlWebsite({
             page: browserData.page,
             site,
@@ -64,7 +105,18 @@ async function runClientCrawler() {
                 console.log("Client browser closed.");
             }
         } finally {
-            site.navigationTracker?.finalize();
+            try {
+                stopOutputOrganizer?.();
+                organizeClientWorkflowOutput({
+                    outputRoot: path.resolve(process.cwd(), config.output.folder || "output"),
+                    navigationTracker: site.navigationTracker,
+                    site
+                });
+            } catch (error) {
+                console.warn(`Client workflow output organization failed: ${error.message}`);
+            } finally {
+                site.navigationTracker?.finalize();
+            }
         }
     }
 }
