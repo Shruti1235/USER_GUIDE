@@ -1,3 +1,4 @@
+
 const {
     loadConfig,
     resolveWebsiteConfig
@@ -8,12 +9,8 @@ const { loginClient } = require("./login");
 const { crawlWebsite } = require("../../common/crawlerEngine");
 const { createNavigationTracker } = require("../../navigationTracker");
 const { clientCrawlHooks } = require("./crawlHooks");
-const {
-    initSiteStateContext,
-    runWithSitemapSupport
-} = require("../../sitemap/siteSitemapRunner");
 
-async function runClientCrawler(cliOptions = {}) {
+async function runClientCrawler() {
     const config = loadConfig();
 
     const clientSite = config.websites.find(
@@ -31,13 +28,6 @@ async function runClientCrawler(cliOptions = {}) {
         site
     );
 
-    const { releaseLock } = initSiteStateContext(
-        site,
-        config.crawler,
-        config.output,
-        cliOptions
-    );
-
     let browser;
 
     try {
@@ -50,30 +40,23 @@ async function runClientCrawler(cliOptions = {}) {
 
         browser = browserData.browser;
 
+        // Step 1: Capture Client login page and log in
         await loginClient(
             browserData.page,
             site,
             config.crawler,
-            config.output,
-            cliOptions
+            config.output
         );
 
-        await runWithSitemapSupport({
+        // Step 2: Crawl from the detected post-login URL
+        await crawlWebsite({
             page: browserData.page,
             site,
             crawlerConfig: config.crawler,
             outputConfig: config.output,
-            siteHooks: clientCrawlHooks,
-            cliOptions,
-            runDefaultCrawl: (incrementalContext) => crawlWebsite({
-                page: browserData.page,
-                site,
-                crawlerConfig: config.crawler,
-                outputConfig: config.output,
-                siteHooks: clientCrawlHooks,
-                incrementalContext
-            })
+            siteHooks: clientCrawlHooks
         });
+
     } finally {
         try {
             if (browser) {
@@ -81,13 +64,7 @@ async function runClientCrawler(cliOptions = {}) {
                 console.log("Client browser closed.");
             }
         } finally {
-            try {
-                if (!site.skipDefaultNavigationFinalize) {
-                    site.navigationTracker?.finalize();
-                }
-            } finally {
-                releaseLock();
-            }
+            site.navigationTracker?.finalize();
         }
     }
 }

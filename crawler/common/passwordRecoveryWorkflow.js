@@ -275,8 +275,7 @@ async function captureConfiguredResetPage(page, site, crawlerConfig, outputConfi
     return true;
 }
 
-// runPasswordRecoveryWorkflow function ko is version se replace karein:
-async function runPasswordRecoveryWorkflow(page, site, crawlerConfig, outputConfig, callbacks = {}) {
+async function runPasswordRecoveryWorkflow(page, site, crawlerConfig, outputConfig) {
     const recoveryHref = await page.locator("a[href]").evaluateAll(anchors => {
         const anchor = anchors.find(candidate =>
             /forgot|reset[\s_-]*(?:password|credentials)/i.test([
@@ -328,10 +327,7 @@ async function runPasswordRecoveryWorkflow(page, site, crawlerConfig, outputConf
             }
             console.log(`${site.name}: Using the configured reset URL without requesting another reset email.`);
         } else {
-            const submitted = await submitRecoveryRequest(page, resetEmail);
-            if (submitted) {
-                callbacks.onEmailSubmitted?.();
-            }
+            await submitRecoveryRequest(page, resetEmail);
             await waitForPageReady(page, { waitForStableContent: true });
             await capturePageStep(page, site, crawlerConfig, outputConfig, "email-submitted", 2, flow);
         }
@@ -354,7 +350,6 @@ async function runPasswordRecoveryWorkflow(page, site, crawlerConfig, outputConf
                 flow
             );
         }
-        callbacks.onWorkflowCompleted?.();
         return true;
     } catch (error) {
         status = "incomplete";

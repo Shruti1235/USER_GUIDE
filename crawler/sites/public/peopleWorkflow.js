@@ -7,7 +7,6 @@ const {
     saveScreenshot,
     waitForPageReady
 } = require("../../common/screenshot");
-const { recordPageCapture } = require("../../common/outputManager");
 
 const PEOPLE_PATH = /^\/data\/people\/?$/i;
 
@@ -56,41 +55,20 @@ async function capturePeopleState(page, site, captureLabel) {
         );
     }
 
-    const prefix = String(site.currentWorkflowPageNumber || 30).padStart(3, "0");
     const stateFolder = path.join(
         output.outputRoot,
         "public",
         "pages",
-        `${prefix}-people-workflow`,
+        "030-people-workflow",
         captureLabel
     );
     fs.mkdirSync(stateFolder, { recursive: true });
     const jsonPath = path.join(stateFolder, `${captureLabel}.json`);
-    const screenshotPath = path.join(stateFolder, "screenshot.png");
-    const interaction = captureLabel === "people-vendors"
-        ? {
-            type: "tab",
-            label: "Vendors",
-            parentUrl: pageData.pageInfo.url
-        }
-        : null;
-    if (interaction) {
-        pageData.interaction = interaction;
-    }
-    recordPageCapture(
-        site.navigationTracker,
-        pageData,
-        {
-            jsonPath,
-            screenshotPath: output.saveScreenshots ? screenshotPath : null
-        },
-        interaction ? { interaction } : undefined
-    );
     fs.writeFileSync(jsonPath, JSON.stringify(pageData, null, 2), "utf8");
     console.log(`JSON saved: ${jsonPath}`);
 
     if (output.saveScreenshots) {
-        await saveScreenshot(page, screenshotPath, {
+        await saveScreenshot(page, path.join(stateFolder, "screenshot.png"), {
             allowFontFallback: true
         });
     }
@@ -101,20 +79,14 @@ async function runPeopleVendorsWorkflow({ page, site, pageUrl }) {
     try {
         url = new URL(pageUrl);
     } catch {
-        return false;
+        return;
     }
 
-    const allowedHosts = new Set([
-        "www.nlproducts.net",
-        "www.govcon360.ai",
-        site?.parsedStartUrl?.hostname?.toLowerCase()
-    ].filter(Boolean));
-
     if (
-        !allowedHosts.has(url.hostname.toLowerCase()) ||
+        url.hostname.toLowerCase() !== "www.nlproducts.net" ||
         !PEOPLE_PATH.test(url.pathname)
     ) {
-        return false;
+        return;
     }
 
     console.log("Running public people Vendors workflow.");
@@ -130,8 +102,6 @@ async function runPeopleVendorsWorkflow({ page, site, pageUrl }) {
         });
         await waitForPageReady(page, { waitForStableContent: true });
     }
-
-    return true;
 }
 
 module.exports = {

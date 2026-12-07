@@ -2,7 +2,6 @@ const fs = require("fs");
 const path = require("path");
 const { extractPageData } = require("../../common/dataExtractor");
 const { saveScreenshot } = require("../../common/screenshot");
-const { recordPageCapture } = require("../../common/outputManager");
 
 const AWARDS_PATH = /^\/data\/awards\/?$/i;
 const DEPARTMENT_OF_DEFENSE_INFO =
@@ -22,6 +21,7 @@ async function firstVisible(locator) {
 
 async function captureAwardsState(page, site, stateName, options = {}) {
     const pageData = await extractPageData(page, {
+        excludeSelectors: ["footer", "[role='contentinfo']"],
         ...options
     });
     pageData.captureLabel = `awards-${stateName}`;
@@ -31,47 +31,23 @@ async function captureAwardsState(page, site, stateName, options = {}) {
         throw new Error("Public awards workflow output configuration is missing.");
     }
 
-    const prefix = String(site.currentWorkflowPageNumber || 24).padStart(3, "0");
-    const workflowFolderName = `${prefix}-awards-workflow`;
-    site.lastWorkflowFolderName = workflowFolderName;
-
     const stateFolder = path.join(
         output.outputRoot,
         "public",
         "pages",
-        workflowFolderName,
+        "023-awards-workflow",
         stateName
     );
     fs.mkdirSync(stateFolder, { recursive: true });
 
     const jsonPath = path.join(stateFolder, `${stateName}.json`);
-    const screenshotPath = path.join(stateFolder, "screenshot.png");
-    const interaction = stateName === "awards-disclaimer"
-        ? {
-            type: "modal",
-            label: "Department Of Defense disclaimer",
-            parentUrl: pageData.pageInfo.url
-        }
-        : null;
-    if (interaction) {
-        pageData.interaction = interaction;
-    }
-    recordPageCapture(
-        site.navigationTracker,
-        pageData,
-        {
-            jsonPath,
-            screenshotPath: output.saveScreenshots ? screenshotPath : null
-        },
-        interaction ? { interaction } : undefined
-    );
     fs.writeFileSync(jsonPath, JSON.stringify(pageData, null, 2), "utf8");
     console.log(`JSON saved: ${jsonPath}`);
 
     if (output.saveScreenshots) {
         await saveScreenshot(
             page,
-            screenshotPath,
+            path.join(stateFolder, "screenshot.png"),
             { allowFontFallback: true }
         );
     }
@@ -82,20 +58,14 @@ async function runAwardsWorkflow({ page, site, pageUrl }) {
     try {
         url = new URL(pageUrl);
     } catch {
-        return false;
+        return;
     }
 
-    const allowedHosts = new Set([
-        "www.nlproducts.net",
-        "www.govcon360.ai",
-        site?.parsedStartUrl?.hostname?.toLowerCase()
-    ].filter(Boolean));
-
     if (
-        !allowedHosts.has(url.hostname.toLowerCase()) ||
+        url.hostname.toLowerCase() !== "www.nlproducts.net" ||
         !AWARDS_PATH.test(url.pathname)
     ) {
-        return false;
+        return;
     }
 
     console.log("Running public Awards workflow.");
@@ -105,10 +75,9 @@ async function runAwardsWorkflow({ page, site, pageUrl }) {
         page.locator(DEPARTMENT_OF_DEFENSE_INFO)
     );
     if (!disclaimerIcon) {
-        console.warn(
-            "Public awards workflow: Department Of Defense disclaimer icon not visible; keeping base awards state only."
+        throw new Error(
+            "Public awards workflow could not find the Department Of Defense disclaimer icon."
         );
-        return true;
     }
 
     await disclaimerIcon.click();
@@ -126,8 +95,6 @@ async function runAwardsWorkflow({ page, site, pageUrl }) {
     await captureAwardsState(page, site, "awards-disclaimer", {
         topmostLayerOnly: true
     });
-
-    return true;
 }
 
 module.exports = {

@@ -1,3 +1,4 @@
+
 const path = require("path");
 const {
     loadConfig,
@@ -8,12 +9,8 @@ const { createBrowser } = require("../../common/browserManager");
 const { crawlWebsite } = require("../../common/crawlerEngine");
 const { createNavigationTracker } = require("../../navigationTracker");
 const { publicCrawlHooks } = require("./crawlHooks");
-const {
-    initSiteStateContext,
-    runWithSitemapSupport
-} = require("../../sitemap/siteSitemapRunner");
 
-async function runPublicCrawler(cliOptions = {}) {
+async function runPublicCrawler() {
     const config = loadConfig();
 
     const publicSite = config.websites.find(
@@ -38,13 +35,6 @@ async function runPublicCrawler(cliOptions = {}) {
         site
     );
 
-    const { releaseLock } = initSiteStateContext(
-        site,
-        config.crawler,
-        config.output,
-        cliOptions
-    );
-
     let browser;
 
     try {
@@ -61,22 +51,14 @@ async function runPublicCrawler(cliOptions = {}) {
 
         browser = browserData.browser;
 
-        await runWithSitemapSupport({
+        await crawlWebsite({
             page: browserData.page,
             site,
             crawlerConfig: config.crawler,
             outputConfig: config.output,
-            siteHooks: publicCrawlHooks,
-            cliOptions,
-            runDefaultCrawl: (incrementalContext) => crawlWebsite({
-                page: browserData.page,
-                site,
-                crawlerConfig: config.crawler,
-                outputConfig: config.output,
-                siteHooks: publicCrawlHooks,
-                incrementalContext
-            })
+            siteHooks: publicCrawlHooks
         });
+
     } finally {
         try {
             if (browser) {
@@ -84,13 +66,7 @@ async function runPublicCrawler(cliOptions = {}) {
                 console.log("Public browser closed.");
             }
         } finally {
-            try {
-                if (!site.skipDefaultNavigationFinalize) {
-                    site.navigationTracker?.finalize();
-                }
-            } finally {
-                releaseLock();
-            }
+            site.navigationTracker?.finalize();
         }
     }
 }
