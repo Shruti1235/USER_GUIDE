@@ -7,8 +7,10 @@ const {
     saveScreenshot,
     waitForPageReady
 } = require("../../common/screenshot");
+const { recordPageCapture } = require("../../common/outputManager");
 
 const CLAUSES_PATH = /^\/data\/clauses\/?$/i;
+
 async function firstVisible(locator) {
     const count = await locator.count();
     for (let index = 0; index < count; index++) {
@@ -72,17 +74,33 @@ async function captureWorkflowState(page, site, captureLabel) {
         folder: captureLabel,
         file: captureLabel
     };
+    const prefix = String(site.currentWorkflowPageNumber || 31).padStart(3, "0");
     const stateFolder = path.join(
         output.outputRoot,
         "public",
         "pages",
-        "031-clause-library-workflow",
+        `${prefix}-clause-library-workflow`,
         workflowState.folder
     );
     const jsonPath = path.join(stateFolder, `${workflowState.file}.json`);
     const screenshotPath = path.join(stateFolder, "screenshot.png");
 
     fs.mkdirSync(stateFolder, { recursive: true });
+    const interaction = {
+        type: "filter",
+        label: captureLabel,
+        parentUrl: pageData.pageInfo.url
+    };
+    pageData.interaction = interaction;
+    recordPageCapture(
+        site.navigationTracker,
+        pageData,
+        {
+            jsonPath,
+            screenshotPath: output.saveScreenshots ? screenshotPath : null
+        },
+        { interaction }
+    );
     fs.writeFileSync(jsonPath, JSON.stringify(pageData, null, 2), "utf8");
     console.log(`JSON saved: ${jsonPath}`);
 
@@ -128,51 +146,25 @@ async function applyClauseKeywordSearch(page) {
     await waitForPageReady(page, { waitForStableContent: true });
 }
 
-async function clickFirstTableExpandButton(page) {
-    const tableRow = page
-        .locator("#listView table#DataTables_Table_0 tbody tr")
-        .first();
-    if (!(await tableRow.count())) {
-        throw new Error(
-            "Public clauses workflow could not find the first table row."
-        );
-    }
-
-    const plusButton = await firstVisible(
-        tableRow.getByText("+", { exact: true })
-    );
-    if (plusButton) {
-        await plusButton.click();
-        return;
-    }
-
-    const button = await firstVisible(tableRow.locator(
-        "button[aria-label*='expand' i], button[title*='expand' i], " +
-        "[role='button'][aria-label*='expand' i]"
-    ));
-    if (button) {
-        await button.click();
-        return;
-    }
-
-    throw new Error(
-        "Public clauses workflow could not find the first row's expand button."
-    );
-}
-
 async function runClausesWorkflow({ page, site, pageUrl }) {
     let url;
     try {
         url = new URL(pageUrl);
     } catch {
-        return;
+        return false;
     }
 
+    const allowedHosts = new Set([
+        "www.nlproducts.net",
+        "www.govcon360.ai",
+        site?.parsedStartUrl?.hostname?.toLowerCase()
+    ].filter(Boolean));
+
     if (
-        url.hostname.toLowerCase() !== "www.nlproducts.net" ||
+        !allowedHosts.has(url.hostname.toLowerCase()) ||
         !CLAUSES_PATH.test(url.pathname)
     ) {
-        return;
+        return false;
     }
 
     console.log("Running public clauses-specific crawl workflow.");
@@ -220,6 +212,8 @@ async function runClausesWorkflow({ page, site, pageUrl }) {
         timeout: 90000
     });
     await waitForPageReady(page, { waitForStableContent: true });
+
+    return true;
 }
 
 module.exports = {

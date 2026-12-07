@@ -1,4 +1,3 @@
-
 function normalizeUrl(url, site, crawlerConfig) {
     try {
         const parsedUrl = new URL(url);
@@ -74,13 +73,23 @@ function getDataDetailEndpoint(url) {
     try {
         const segments = new URL(url).pathname
             .split("/")
-            .filter(Boolean);
+            .filter(Boolean)
+            .map(s => s.toLowerCase());
 
+        // Collapse multi-segment /data/<section>/<id...> detail pages (including IDs with extra slashes)
         if (
-            segments.length === 3 &&
-            segments[0].toLowerCase() === "data"
+            segments.length >= 3 &&
+            segments[0] === "data" &&
+            segments[1] !== "wage-determination"
         ) {
             return segments[1];
+        }
+
+        // Collapse individual /resource/blog/<slug>, /resource/blogs/<slug>,
+        // and /resource/<slug> pages down to 1 sample detail page (while keeping
+        // plural /resources and /resources/* listing pages untouched).
+        if (segments.length >= 2 && segments[0] === "resource") {
+            return "resource-detail";
         }
 
         return null;

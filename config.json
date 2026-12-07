@@ -4,6 +4,7 @@
       "id": "public",
       "name": "GovCon360 Public",
       "startUrlEnv": "PUBLIC_URL",
+      "sitemapUrlEnv": "PUBLIC_SITEMAP_URL",
       "auth": {
         "enabled": false
       }
@@ -12,6 +13,7 @@
       "id": "admin",
       "name": "GovCon360 Admin",
       "loginUrlEnv": "ADMIN_URL",
+      "sitemapUrlEnv": "ADMIN_SITEMAP_URL",
       "auth": {
         "enabled": true,
         "usernameEnv": "ADMIN_USERNAME",
@@ -26,6 +28,7 @@
       "id": "client",
       "name": "GovCon360 Client",
       "loginUrlEnv": "CLIENT_URL",
+      "sitemapUrlEnv": "CLIENT_SITEMAP_URL",
       "auth": {
         "enabled": true,
         "usernameEnv": "CLIENT_USERNAME",
@@ -47,6 +50,14 @@
     "timeout": 90000,
     "waitUntil": "domcontentloaded",
     "sameDomainOnly": true,
+    "incremental": {
+      "enabled": true,
+      "sitemapDir": "sitemap-snapshots",
+      "stateDir": "crawler-state",
+      "autoVersionBySiteCode": false,
+      "fullCrawlEveryDays": 14,
+      "forgotPasswordCooldownMinutes": 60
+    },
     "interactions": {
       "enabled": true,
       "excludeSites": ["admin"],

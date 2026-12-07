@@ -1,17 +1,10 @@
-// Captures tabs, accordions and modals that live INSIDE a page.
-// Each state gets its own JSON + screenshot, and any new links found in a
-// state are returned so the engine can queue them. Runs for every site EXCEPT
-// the ones listed in crawler.interactions.excludeSites (admin by default,
-// because admin has its own custom logic).
+// Captures interactive states inside a page WITHOUT creating top-level folders
+// in output/<site>/pages/. Any new URLs discovered when clicking tabs, buttons,
+// or links inside modals are returned in result.links so crawlerEngine.js can
+// queue them and create dedicated top-level folders for real URLs.
 
 const { extractPageData } = require("./dataExtractor");
-const {
-    waitForPageReady,
-    saveScreenshot,
-    captureFormScreenshots,
-    shouldCaptureFormScreenshots
-} = require("./screenshot");
-const { savePageOutput } = require("./outputManager");
+const { waitForPageReady } = require("./screenshot");
 
 const crypto = require("crypto");
 
@@ -32,23 +25,16 @@ const DEFAULTS = {
     excludeSites: ["admin"],
     maxPerPage: 25,
     tabs: true,
-    // Accordions / FAQs are NOT opened one by one (too many JSON files for a user guide).
-    // Their questions + answers are read straight from the DOM into the page JSON instead.
     accordions: false,
     modals: true,
     settleMs: 700,
-    // Also treat groups of 2-8 sibling links/buttons with exactly one "active" item
-    // (e.g. "Agencies | Vendors") as tabs, even without role="tab".
     detectTabLikeGroups: true,
-    // Never click anything whose label matches these (records only).
     denyLabels: [
         "delete", "remove", "deactivate", "logout", "log out", "sign out",
         "save", "submit", "confirm", "send", "pay", "purchase", "subscribe",
         "reset", "clear all", "discard", "approve", "reject", "cancel subscription",
-        // Filters are never opened: not as modals, tabs or toggles.
         "filter", "filters", "keyword", "restore default", "cancel"
     ],
-    // Plain buttons are only opened as modals if the label looks like "open something".
     modalTriggerKeywords: [
         "add", "new", "create", "view", "details", "detail", "preview", "open",
         "upload", "import", "export", "info", "help", "learn more",
@@ -125,12 +111,20 @@ const slug = text => String(text || "")
     .replace(/^-+|-+$/g, "")
     .slice(0, 40) || "item";
 
-function pageSlug(url) {
-    const parts = new URL(url).pathname.split("/").filter(Boolean);
-    return slug(parts.join("-") || "home");
+function hasDifferentUrl(beforeUrl, afterUrl) {
+    try {
+        const before = new URL(beforeUrl);
+        const after = new URL(afterUrl);
+        return (
+            before.origin !== after.origin ||
+            before.pathname !== after.pathname ||
+            before.search !== after.search
+        );
+    } catch {
+        return beforeUrl !== afterUrl;
+    }
 }
 
-// Describe every candidate control in the page (runs in the browser).
 async function listCandidates(page, selector, kind, onlyActive = false, denySource = "", actionSource = "") {
     return page.evaluate(({
         selector,
@@ -151,7 +145,6 @@ async function listCandidates(page, selector, kind, onlyActive = false, denySour
         };
         const out = [];
 
-        // Tag tab-like groups ("Agencies | Vendors") so they match the selector.
         document.querySelectorAll("[data-crawler-tab]")
             .forEach(e => e.removeAttribute("data-crawler-tab"));
         if (kind === "tab" && detectGroups) {
@@ -168,7 +161,6 @@ async function listCandidates(page, selector, kind, onlyActive = false, denySour
             const actionRe = actionSource ? new RegExp(actionSource, "i") : null;
             const NATIVE_CLICK = "a, button, [role='button'], [tabindex]:not([tabindex='-1'])";
             const hasPointer = n => getComputedStyle(n).cursor === "pointer";
-            // Plain divs/spans styled as tabs: outermost element showing a pointer cursor.
             const isClickable = n => n.matches(NATIVE_CLICK) ||
                 (hasPointer(n) && !(n.parentElement && hasPointer(n.parentElement)));
             const sig = n => {
@@ -206,10 +198,9 @@ async function listCandidates(page, selector, kind, onlyActive = false, denySour
                 )) return;
                 const labels = items.map(i => clean(i.target.innerText) || i.target.getAttribute("aria-label") || "");
                 if (labels.some(l => !l || l.length > 30)) return;
-                if (labels.some(l => /\bfilters?\b/i.test(l))) return;   // Keyword | Filter mode toggles
+                if (labels.some(l => /\bfilters?\b/i.test(l))) return;
                 if (items.some(i => i.target.hasAttribute("aria-expanded") ||
                     /dropdown|collapse|modal/.test(i.target.getAttribute("data-toggle") || i.target.getAttribute("data-bs-toggle") || ""))) return;
-                // Real page links are handled by the link queue, not as tabs.
                 if (items.some(i => {
                     const h = i.target.tagName === "A" ? i.target.getAttribute("href") : null;
                     return h && !h.startsWith("#") && !/^javascript:/i.test(h);
@@ -220,13 +211,9 @@ async function listCandidates(page, selector, kind, onlyActive = false, denySour
                 const marked = states.filter(Boolean).length;
                 if (marked > 1) return;
                 if (marked === 0) {
-                    // No active class anywhere: accept only if the items look different
-                    // (the open tab is usually coloured/bold), and not inside a form.
                     const looks = items.map(i => sig(i.target));
                     if (looks.every(x => x === looks[0]) || group.closest("form")) return;
-                    // Toolbars like "Add | Export" are action buttons, not tabs.
                     if (actionRe && labels.some(l => actionRe.test(l))) return;
-                    // Unknown which one is open: the default tab is skipped later by content hash.
                     states = items.map(() => false);
                 }
                 items.forEach((i, k) => i.target.setAttribute("data-crawler-tab", states[k] ? "active" : "inactive"));
@@ -238,13 +225,9 @@ async function listCandidates(page, selector, kind, onlyActive = false, denySour
             const visible = rect.width > 0 && rect.height > 0 &&
                 style.visibility !== "hidden" && style.display !== "none";
             if (!visible) return;
-            // Footer is excluded everywhere.
             if (el.closest("footer, [role='contentinfo']")) return;
-            // Skip anything already inside an open modal.
             if (el.closest(".modal.show, [role='dialog'], [aria-modal='true']")) return;
-            // FAQ blocks are never opened; their text is read from the DOM.
             if (el.closest("[class*='faq' i], [id*='faq' i]")) return;
-            // Checkboxes / radios / switches are never clicked (one filter state is enough).
             if (el.matches("input[type='checkbox'], input[type='radio'], label, " +
                 "[role='checkbox'], [role='radio'], [role='switch'], [aria-checked]") ||
                 el.querySelector("input[type='checkbox'], input[type='radio']")) return;
@@ -257,11 +240,10 @@ async function listCandidates(page, selector, kind, onlyActive = false, denySour
             const href = el.getAttribute("href") || "";
             const isRealNav = el.tagName === "A" && href &&
                 !href.startsWith("#") && !/^javascript:/i.test(href);
-            if (isRealNav && kind !== "tab") return;           // real links go through the queue
+            if (isRealNav && kind !== "tab") return;
             if (type === "submit" || el.disabled) return;
 
             const toggle = (el.getAttribute("data-toggle") || el.getAttribute("data-bs-toggle") || "");
-            // Filters are never opened: skip filter panels and anything labelled "Filter".
             if (el.closest("[class*='filter' i], [id*='filter' i]")) return;
             if (/\bfilters?\b/i.test(label)) return;
             if (kind === "modal" && (
@@ -321,55 +303,7 @@ function looksLikeModalTrigger(c, cfg) {
         cfg.modalTriggerKeywords.some(w => new RegExp(`\\b${w}\\b`, "i").test(l));
 }
 
-async function readModal(page) {
-    return page.evaluate(sel => {
-        const clean = s => (s || "").replace(/\s+/g, " ").trim();
-        const candidates = Array.from(document.querySelectorAll(sel))
-            .filter(element => {
-                const style = window.getComputedStyle(element);
-                const bounds = element.getBoundingClientRect();
-                return style.display !== "none" &&
-                    style.visibility !== "hidden" &&
-                    Number(style.opacity) !== 0 &&
-                    bounds.width > 0 &&
-                    bounds.height > 0;
-            });
-        candidates.sort((left, right) => {
-            const leftZ = Number.parseInt(
-                window.getComputedStyle(left).zIndex,
-                10
-            ) || 0;
-            const rightZ = Number.parseInt(
-                window.getComputedStyle(right).zIndex,
-                10
-            ) || 0;
-            if (leftZ !== rightZ) return rightZ - leftZ;
-            if (left === right) return 0;
-            return left.compareDocumentPosition(right) &
-                Node.DOCUMENT_POSITION_FOLLOWING ? 1 : -1;
-        });
-        const el = candidates[0];
-        if (!el) return null;
-        return {
-            title: clean(el.querySelector(".modal-title, [class*='title' i], h1, h2, h3, h4, h5")?.innerText),
-            text: clean(el.innerText),
-            buttons: Array.from(el.querySelectorAll("button, [role='button'], a.btn"))
-                .map(b => clean(b.innerText) || b.getAttribute("aria-label") || "")
-                .filter(Boolean),
-            links: Array.from(el.querySelectorAll("a[href]")).map(a => ({
-                text: clean(a.innerText), href: a.href
-            })),
-            fields: Array.from(el.querySelectorAll("input, textarea, select")).map(f => ({
-                tag: f.tagName.toLowerCase(), type: f.type || null, name: f.name || null,
-                id: f.id || null, placeholder: f.placeholder || null,
-                required: f.required === true,
-                label: f.labels ? Array.from(f.labels).map(l => clean(l.innerText)) : []
-            }))
-        };
-    }, OPEN_MODAL_SELECTOR);
-}
-
-async function closeModal(page, pageUrl, crawlerConfig) {
+async function closeModal(page, site, pageUrl, crawlerConfig) {
     const closeBtn = page.locator(`${OPEN_MODAL_SELECTOR}`).locator(CLOSE_SELECTOR).first();
     if (await closeBtn.count() && await closeBtn.isVisible().catch(() => false)) {
         await closeBtn.click({ timeout: 3000 }).catch(() => {});
@@ -380,9 +314,9 @@ async function closeModal(page, pageUrl, crawlerConfig) {
     const stillOpen = await page.locator(OPEN_MODAL_SELECTOR).first()
         .isVisible().catch(() => false);
     if (stillOpen) {
-        // Last resort: reload so the next control starts from a clean state.
         await page.goto(pageUrl, {
-            waitUntil: crawlerConfig.waitUntil, timeout: crawlerConfig.timeout
+            waitUntil: crawlerConfig.waitUntil,
+            timeout: crawlerConfig.timeout
         });
         await waitForCrawlPageReady(page, site);
         return false;
@@ -394,53 +328,22 @@ function hashText(text) {
     return crypto.createHash("sha1").update(String(text || "")).digest("hex");
 }
 
-async function capture({ page, site, ctx, pageUrl, pageNumber, label, interaction, extra, skipForms }) {
+// Inspects an in-page state (same URL) purely in memory to harvest any
+// newly revealed real URLs without creating a top-level output folder.
+async function inspectInPageState({ page, ctx, interaction }) {
     const pageData = await extractPageData(page, {
         excludeSelectors: ["footer", "[role='contentinfo']"],
         topmostLayerOnly: interaction?.type === "modal"
     });
-    // Same visible content as something already saved (e.g. the default tab) → skip.
     const hash = hashText(pageData.pageText);
     if (ctx.seenStates.has(hash)) return null;
     ctx.seenStates.add(hash);
-    pageData.captureLabel = `${pageSlug(pageUrl)}-${label}`;
-    pageData.pageInfo.url = pageUrl;            // keep the parent URL: one guide page per URL
-    pageData.interaction = { ...interaction, parentUrl: pageUrl };
-    if (extra) Object.assign(pageData, extra);
-
-    const paths = savePageOutput({
-        outputRoot: ctx.outputRoot,
-        siteId: site.id,
-        pageNumber,
-        pageData,
-        screenshotsEnabled: ctx.outputConfig.saveScreenshots,
-        navigationTracker: site.navigationTracker,
-        navigationContext: {
-            interaction: {
-                ...interaction,
-                parentUrl: pageUrl
-            }
-        }
-    });
-    if (ctx.outputConfig.saveScreenshots) {
-        await saveScreenshot(page, paths.screenshotPath, {
-            allowFontFallback: site.id !== "admin"
-        });
-        // Forms below the fold get an extra shot (not for modals: the page behind is covered).
-        if (!skipForms && shouldCaptureFormScreenshots(ctx.outputConfig, site)) {
-            await captureFormScreenshots(page, paths.screenshotPath, {
-                seen: ctx.seenForms,
-                keyPrefix: new URL(pageUrl).pathname,
-                allowFontFallback: site.id !== "admin"
-            });
-        }
-    }
     return pageData;
 }
 
 async function crawlInteractiveStates({
-    page, site, crawlerConfig, outputConfig, outputRoot,
-    pageUrl, pageCount, maxPages, seenGlobal, seenForms, basePageText,
+    page, site, crawlerConfig,
+    pageUrl, pageCount, maxPages, seenGlobal, basePageText,
     shouldSkipInteraction
 }) {
     const cfg = { ...DEFAULTS, ...(crawlerConfig.interactions || {}) };
@@ -459,25 +362,21 @@ async function crawlInteractiveStates({
 
     const denySource = cfg.denyLabels.map(w => `\\b${w}\\b`).join("|");
     const actionSource = [...cfg.modalTriggerKeywords, "edit"].map(w => `\\b${w}\\b`).join("|");
-    const ctx = { outputRoot, outputConfig, seenForms: seenForms || new Set(), seenStates: new Set([hashText(basePageText)]) };
+    const ctx = { seenStates: new Set([hashText(basePageText)]) };
     const seenHere = new Set();
     let done = 0;
     const budgetLeft = () =>
         done < cfg.maxPerPage && !(maxPages > 0 && result.pageCount >= maxPages);
 
     const keyFor = (kind, c) => {
-        const path = new URL(pageUrl).pathname;
-        // header/nav/aside controls repeat on every page → capture once per site
+        const pathname = new URL(pageUrl).pathname;
         if (c.inChrome && kind !== "tab") {
             return `${kind}|${c.tag}|${c.label}`;
         }
         const tabIndex = kind === "tab" ? `|${c.index}` : "";
-        return `${path}|${kind}${tabIndex}|${c.tag}|${c.label}`;
+        return `${pathname}|${kind}${tabIndex}|${c.tag}|${c.label}`;
     };
     const claim = (kind, c) => {
-        const path = new URL(pageUrl).pathname;
-        // All "Filter" openers on a page count as one; tabs are unique per path
-        // (so ?tab=a and ?tab=b variants of one page never re-crawl the same tab).
         const key = keyFor(kind, c);
         const shared = c.inChrome || kind === "tab";
         if (seenHere.has(key) || (shared && seenGlobal.has(key))) return false;
@@ -486,7 +385,7 @@ async function crawlInteractiveStates({
         return true;
     };
 
-    const harvestLinks = async data => {
+    const harvestLinks = data => {
         for (const l of data.links || []) result.links.push(l);
     };
 
@@ -495,9 +394,7 @@ async function crawlInteractiveStates({
         await waitForCrawlPageReady(page, site);
     };
 
-    // ---------- TABS & ACCORDIONS (re-query every loop; the DOM changes after clicks) ----------
-    // The tab that is open by default is already covered by the page capture:
-    // mark it as done so it is not clicked again after other tabs change the active state.
+    // ---------- TABS & ACCORDIONS ----------
     if (cfg.tabs) {
         for (const t of await listCandidates(page, TAB_SELECTOR, "tab", true, denySource, actionSource)) {
             claim("tab", t);
@@ -523,8 +420,8 @@ async function crawlInteractiveStates({
                 await control.click({ timeout: 5000 });
             } catch { continue; }
 
-            if (new URL(page.url()).pathname !== new URL(before).pathname) {
-                // The "tab" was really navigation. Queue it and go back.
+            if (hasDifferentUrl(before, page.url())) {
+                // Navigated to a different URL -> queue it for its own top-level folder.
                 result.links.push({
                     href: page.url(),
                     text: next.label,
@@ -535,21 +432,21 @@ async function crawlInteractiveStates({
                 await waitForCrawlPageReady(page, site);
                 continue;
             }
-            await settle();
 
-            const data = await capture({
-                page, site, ctx, pageUrl, pageNumber: result.pageCount + 1,
-                label: `${kind}-${slug(next.label)}`,
+            // Stayed on the same URL -> harvest any newly revealed URLs without
+            // creating a top-level folder in output/<site>/pages/.
+            await settle();
+            const data = await inspectInPageState({
+                page,
+                ctx,
                 interaction: { type: kind, label: next.label }
             });
-            if (!data) continue;       // identical to a state already saved
+            if (!data) continue;
             harvestLinks(data);
-            result.pageCount++; done++;
-            console.log(`${site.name}: ${kind} "${next.label}" saved (${result.pageCount}).`);
+            done++;
         }
     }
 
-    // Tabs change the page state; return to the default state before looking for modals.
     if (cfg.modals && cfg.tabs && done > 0) {
         await page.goto(pageUrl, { waitUntil: crawlerConfig.waitUntil, timeout: crawlerConfig.timeout });
         await waitForCrawlPageReady(page, site);
@@ -571,7 +468,8 @@ async function crawlInteractiveStates({
                 await control.click({ timeout: 5000 });
             } catch { continue; }
 
-            if (new URL(page.url()).pathname !== new URL(before).pathname) {
+            if (hasDifferentUrl(before, page.url())) {
+                // Navigated to a different URL -> queue it for its own top-level folder.
                 result.links.push({
                     href: page.url(),
                     text: c.label,
@@ -585,24 +483,22 @@ async function crawlInteractiveStates({
 
             const opened = await page.locator(OPEN_MODAL_SELECTOR).first()
                 .waitFor({ state: "visible", timeout: 4000 }).then(() => true).catch(() => false);
-            if (!opened) continue;               // a plain button that did not open a modal
+            if (!opened) continue;
             await settle();
 
-            const modal = await readModal(page);
-            const data = await capture({
-                page, site, ctx, pageUrl, pageNumber: result.pageCount + 1,
-                label: `modal-${slug(c.label)}`,
-                interaction: { type: "modal", label: c.label },
-                extra: { modal },
-                skipForms: true
+            // Stayed on the same URL -> harvest links inside the modal without
+            // creating a top-level folder in output/<site>/pages/.
+            const data = await inspectInPageState({
+                page,
+                ctx,
+                interaction: { type: "modal", label: c.label }
             });
             if (data) {
                 harvestLinks(data);
-                result.pageCount++; done++;
-                console.log(`${site.name}: modal "${c.label}" saved (${result.pageCount}).`);
+                done++;
             }
 
-            await closeModal(page, pageUrl, crawlerConfig);
+            await closeModal(page, site, pageUrl, crawlerConfig);
         }
     }
 

@@ -1,4 +1,3 @@
-
 const {
     loadConfig,
     resolveWebsiteConfig
@@ -9,8 +8,12 @@ const { loginClient } = require("./login");
 const { crawlWebsite } = require("../../common/crawlerEngine");
 const { createNavigationTracker } = require("../../navigationTracker");
 const { clientCrawlHooks } = require("./crawlHooks");
+const {
+    initSiteStateContext,
+    runWithSitemapSupport
+} = require("../../sitemap/siteSitemapRunner");
 
-async function runClientCrawler() {
+async function runClientCrawler(cliOptions = {}) {
     const config = loadConfig();
 
     const clientSite = config.websites.find(
@@ -28,6 +31,13 @@ async function runClientCrawler() {
         site
     );
 
+    const { releaseLock } = initSiteStateContext(
+        site,
+        config.crawler,
+        config.output,
+        cliOptions
+    );
+
     let browser;
 
     try {
@@ -40,23 +50,30 @@ async function runClientCrawler() {
 
         browser = browserData.browser;
 
-        // Step 1: Capture Client login page and log in
         await loginClient(
             browserData.page,
             site,
             config.crawler,
-            config.output
+            config.output,
+            cliOptions
         );
 
-        // Step 2: Crawl from the detected post-login URL
-        await crawlWebsite({
+        await runWithSitemapSupport({
             page: browserData.page,
             site,
             crawlerConfig: config.crawler,
             outputConfig: config.output,
-            siteHooks: clientCrawlHooks
+            siteHooks: clientCrawlHooks,
+            cliOptions,
+            runDefaultCrawl: (incrementalContext) => crawlWebsite({
+                page: browserData.page,
+                site,
+                crawlerConfig: config.crawler,
+                outputConfig: config.output,
+                siteHooks: clientCrawlHooks,
+                incrementalContext
+            })
         });
-
     } finally {
         try {
             if (browser) {
@@ -64,7 +81,13 @@ async function runClientCrawler() {
                 console.log("Client browser closed.");
             }
         } finally {
-            site.navigationTracker?.finalize();
+            try {
+                if (!site.skipDefaultNavigationFinalize) {
+                    site.navigationTracker?.finalize();
+                }
+            } finally {
+                releaseLock();
+            }
         }
     }
 }

@@ -1,6 +1,6 @@
-
 const fs = require("fs");
 const path = require("path");
+const { isSafeFolderName } = require("../sitemap/crawlState");
 
 function slugify(text) {
     return String(text || "untitled")
@@ -73,14 +73,21 @@ function createPageFolder(
     siteId,
     pageNumber,
     pageTitle,
-    outputFolder
+    outputFolder,
+    existingFolderName = null
 ) {
-    const rawPageSlug = slugify(pageTitle);
-    const pageSlug = siteId === "public"
-        ? rawPageSlug.replace(/-govcon-360-public-site-liferay$/i, "")
-        : rawPageSlug;
     const outputDirectory = path.join(outputRoot, siteId, outputFolder);
-    const folderName = `${String(pageNumber).padStart(3, "0")}-${pageSlug}`;
+    let folderName = isSafeFolderName(existingFolderName)
+        ? existingFolderName
+        : null;
+
+    if (!folderName) {
+        const rawPageSlug = slugify(pageTitle);
+        const pageSlug = siteId === "public"
+            ? rawPageSlug.replace(/-govcon-360-public-site-liferay$/i, "")
+            : rawPageSlug;
+        folderName = `${String(pageNumber).padStart(3, "0")}-${pageSlug}`;
+    }
 
     const pageFolder = path.join(
         outputDirectory,
@@ -116,12 +123,39 @@ function getPageJsonPath(pageFolder) {
     return path.join(pageFolder, `${folderName}.json`);
 }
 
+function recordPageCapture(
+    navigationTracker,
+    pageData,
+    outputPaths,
+    navigationContext
+) {
+    if (!navigationTracker) {
+        return;
+    }
+
+    try {
+        navigationTracker.recordPage(
+            pageData,
+            outputPaths,
+            navigationContext
+        );
+    } catch (error) {
+        const message = error && error.message
+            ? error.message
+            : String(error);
+        console.warn(
+            `Navigation metadata could not be recorded: ${message}`
+        );
+    }
+}
+
 function savePageOutput({
     outputRoot,
     siteId,
     pageNumber,
     pageData,
     folderName,
+    existingFolderName = null,
     saveJson = true,
     outputFolder = "pages",
     screenshotsEnabled = true,
@@ -144,7 +178,8 @@ function savePageOutput({
         siteId,
         pageNumber,
         pageTitle,
-        outputFolder
+        outputFolder,
+        existingFolderName
     );
 
     const outputPaths = {
@@ -153,27 +188,17 @@ function savePageOutput({
         screenshotPath: getScreenshotPath(pageFolder)
     };
 
-    if (navigationTracker) {
-        try {
-            navigationTracker.recordPage(
-                pageData,
-                {
-                    ...outputPaths,
-                    screenshotPath: screenshotsEnabled
-                        ? outputPaths.screenshotPath
-                        : null
-                },
-                navigationContext
-            );
-        } catch (error) {
-            const message = error && error.message
-                ? error.message
-                : String(error);
-            console.warn(
-                `Navigation metadata could not be recorded: ${message}`
-            );
-        }
-    }
+    recordPageCapture(
+        navigationTracker,
+        pageData,
+        {
+            ...outputPaths,
+            screenshotPath: screenshotsEnabled
+                ? outputPaths.screenshotPath
+                : null
+        },
+        navigationContext
+    );
 
     const jsonPath = saveJson
         ? savePageJson(pageFolder, pageData)
@@ -186,5 +211,6 @@ function savePageOutput({
 }
 
 module.exports = {
+    recordPageCapture,
     savePageOutput
 };

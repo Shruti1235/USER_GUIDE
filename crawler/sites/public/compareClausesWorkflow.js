@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const { extractPageData } = require("../../common/dataExtractor");
 const { saveScreenshot } = require("../../common/screenshot");
+const { recordPageCapture } = require("../../common/outputManager");
 
 const COMPARE_CLAUSES_PATH = /^\/data\/compare-clauses\/?$/i;
 const CLAUSE_INPUT_SELECTOR = "input[role='combobox'].form-control[type='text']";
@@ -79,23 +80,46 @@ async function captureCompareState(page, site, stateName) {
         );
     }
 
+    const prefix = String(site.currentWorkflowPageNumber || 33).padStart(3, "0");
     const stateFolder = path.join(
         output.outputRoot,
         "public",
         "pages",
-        "032-compare-clauses-workflow",
+        `${prefix}-compare-clauses-workflow`,
         stateName
     );
     fs.mkdirSync(stateFolder, { recursive: true });
 
     const jsonPath = path.join(stateFolder, `${stateName}.json`);
+    const screenshotPath = path.join(stateFolder, "screenshot.png");
+    const interaction = stateName === "compared-clauses"
+        ? {
+            type: "workflow-step",
+            label: "Compare clauses",
+            parentUrl: pageData.pageInfo.url
+        }
+        : null;
+    if (interaction) {
+        pageData.interaction = interaction;
+    }
+    recordPageCapture(
+        site.navigationTracker,
+        pageData,
+        {
+            jsonPath,
+            screenshotPath: site.publicOutputConfig.saveScreenshots
+                ? screenshotPath
+                : null
+        },
+        interaction ? { interaction } : undefined
+    );
     fs.writeFileSync(jsonPath, JSON.stringify(pageData, null, 2), "utf8");
     console.log(`JSON saved: ${jsonPath}`);
 
     if (output.saveScreenshots) {
         await saveScreenshot(
             page,
-            path.join(stateFolder, "screenshot.png"),
+            screenshotPath,
             { allowFontFallback: true }
         );
     }
@@ -143,14 +167,20 @@ async function runCompareClausesWorkflow({ page, site, pageUrl }) {
     try {
         url = new URL(pageUrl);
     } catch {
-        return;
+        return false;
     }
 
+    const allowedHosts = new Set([
+        "www.nlproducts.net",
+        "www.govcon360.ai",
+        site?.parsedStartUrl?.hostname?.toLowerCase()
+    ].filter(Boolean));
+
     if (
-        url.hostname.toLowerCase() !== "www.nlproducts.net" ||
+        !allowedHosts.has(url.hostname.toLowerCase()) ||
         !COMPARE_CLAUSES_PATH.test(url.pathname)
     ) {
-        return;
+        return false;
     }
 
     console.log("Running public Compare Clauses workflow.");
@@ -181,6 +211,8 @@ async function runCompareClausesWorkflow({ page, site, pageUrl }) {
     }, null, { timeout: 15000, polling: 250 });
     await compareButton.click();
     await captureCompareState(page, site, "compared-clauses");
+
+    return true;
 }
 
 module.exports = {

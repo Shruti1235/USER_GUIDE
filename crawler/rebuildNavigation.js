@@ -50,10 +50,6 @@ function readExistingFlow(navigationDirectory, tracker) {
                 priorGuide = null;
             }
         }
-        const hasLiveTrackerData =
-            flow.source === "crawler-observations" ||
-            priorGuide?.source === "crawler-observations";
-        tracker.rebuildHasLiveData = hasLiveTrackerData;
         let history;
         if (fs.existsSync(historyPath)) {
             try {
@@ -64,8 +60,22 @@ function readExistingFlow(navigationDirectory, tracker) {
                 history = null;
             }
         }
+        const historySource = flow.historySource ||
+            (history?.source === "crawler-observations" ||
+            priorGuide?.source === "crawler-observations" ||
+            flow.source === "crawler-observations" ||
+            (flow.source === "rebuilt-from-captured-json" &&
+                flow.history?.length > 0)
+                ? "crawler-observations"
+                : "rebuilt-from-captured-json");
+        const hasLiveTrackerData =
+            flow.source === "crawler-observations" ||
+            priorGuide?.source === "crawler-observations" ||
+            historySource === "crawler-observations";
+        tracker.historySource = historySource;
+        tracker.rebuildHasLiveData = hasLiveTrackerData;
         tracker.rebuildHistory =
-            hasLiveTrackerData &&
+            historySource === "crawler-observations" &&
             history?.source !== "rebuilt-from-captured-json"
                 ? history?.events || flow.history || []
                 : [];
@@ -89,7 +99,11 @@ function readExistingFlow(navigationDirectory, tracker) {
                 );
             }
         }
-        for (const edge of flow.relationships || []) {
+        const relationships = [
+            ...(flow.relationships || []),
+            ...(flow.recordRelationships || [])
+        ];
+        for (const edge of relationships) {
             const fromPage = pagesById.get(edge.fromPageId);
             const toPage = pagesById.get(edge.toPageId);
             if (!toPage?.url) continue;
@@ -124,6 +138,7 @@ function recordCapturedPage(filePath, siteRoot, tracker) {
     }
     if (!pageData.pageInfo?.url) return false;
 
+    const savedNavigationEvent = pageData.navigationEvent;
     const pageUrl = pageData.interaction?.parentUrl || pageData.pageInfo.url;
     const canonicalPageUrl = canonicalUrl(pageUrl);
     if (!canonicalPageUrl) return false;
@@ -141,6 +156,10 @@ function recordCapturedPage(filePath, siteRoot, tracker) {
             ? screenshotPath
             : null
     });
+    if (savedNavigationEvent) {
+        tracker.rebuildCapturedHistory ||= [];
+        tracker.rebuildCapturedHistory.push(savedNavigationEvent);
+    }
 
     const parentOrigin = new URL(canonicalPageUrl).origin;
     const menuLinks = new Set(
@@ -255,7 +274,20 @@ function rebuildSiteNavigation(site, outputRoot) {
     // The rebuild adds graph edges from captured links; it does not replay
     // browser activity, so retain recorded history instead of implying that
     // files were visited in filesystem order.
-    tracker.history = tracker.rebuildHistory || [];
+    const historyByEvent = new Map();
+    for (const event of [
+        ...(tracker.rebuildHistory || []),
+        ...(tracker.rebuildCapturedHistory || [])
+    ]) {
+        const key = `${event.sequence}|${event.pageId}|${event.type}`;
+        const existing = historyByEvent.get(key);
+        if (!existing || (!existing.capture && event.capture)) {
+            historyByEvent.set(key, event);
+        }
+    }
+    tracker.history = [...historyByEvent.values()].sort(
+        (left, right) => left.sequence - right.sequence
+    );
     tracker.rebuildOnly = true;
 
     tracker.finalize();

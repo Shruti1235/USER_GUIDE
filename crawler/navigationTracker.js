@@ -1,7 +1,14 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const Ajv = require("ajv");
+const addFormats = require("ajv-formats");
 const { isDownloadUrl } = require("./common/urlManager");
+const navigationFlowSchema = require("./navigation-flow.schema.json");
+
+const ajv = new Ajv({ allErrors: true });
+addFormats(ajv);
+const validateNavigationFlow = ajv.compile(navigationFlowSchema);
 
 const DOCUMENTATION_SECTIONS = [
     "Website Landing Page",
@@ -37,6 +44,27 @@ function hash(value) {
 
 function cleanText(value) {
     return String(value || "").replace(/\s+/g, " ").trim();
+}
+
+function sourceTypeForUrl(value) {
+    try {
+        const url = new URL(value);
+        if (url.protocol === "manual-input:") {
+            return "manual";
+        }
+        if (!["http:", "https:"].includes(url.protocol)) {
+            return "system";
+        }
+        if (
+            url.searchParams.get("p_l_mode")?.toLowerCase() === "edit" ||
+            /(?:^|\/)~\/control_panel\/manage(?:\/|$)/i.test(url.pathname)
+        ) {
+            return "system";
+        }
+        return "app";
+    } catch {
+        return "system";
+    }
 }
 
 function escapeMermaid(value) {
@@ -208,6 +236,7 @@ class NavigationTracker {
         const page = {
             pageId,
             url: canonical,
+            sourceType: sourceTypeForUrl(canonical),
             title: null,
             discoveryLabel: cleanText(discoveryLabel) || null,
             visited: false,
@@ -570,6 +599,7 @@ class NavigationTracker {
                     pageId: page.pageId,
                     url: page.url,
                     pageTitle: page.title,
+                    sourceType: page.sourceType,
                     interactionType:
                         cleanText(interaction.type) || "interaction",
                     label: cleanText(interaction.label) ||
@@ -586,6 +616,7 @@ class NavigationTracker {
                     pageId: page.pageId,
                     url: page.url,
                     pageTitle: page.title,
+                    sourceType: page.sourceType,
                     isNew,
                     navigationType: pendingRelationship?.actionType ||
                         context.navigationType ||
@@ -601,9 +632,11 @@ class NavigationTracker {
                     parentPageId:
                         pendingRelationship?.fromPageId || null,
                     triggerText:
-                        pendingRelationship?.triggerText || null
+                        pendingRelationship?.triggerText || null,
+                    capture: capture.jsonPath
                 };
             this.history.push(event);
+            pageData.navigationEvent = event;
 
             if (!page.firstSequence) {
                 page.firstSequence = this.sequence;
@@ -632,13 +665,16 @@ class NavigationTracker {
 
             this.sequence++;
             const interaction = {
-                type: cleanText(details.type) || "interaction",
+                type: "interaction",
                 sequence: this.sequence,
                 timestamp: new Date().toISOString(),
                 portal: this.portalId,
                 pageId: page.pageId,
                 url: page.url,
                 pageTitle: page.title,
+                sourceType: page.sourceType,
+                interactionType:
+                    cleanText(details.type) || "interaction",
                 label: cleanText(details.label) || "Interaction",
                 elementType: details.elementType || null,
                 destinationUrl: details.destinationUrl || null,
@@ -769,105 +805,76 @@ class NavigationTracker {
         };
     }
 
-    buildNavigationGuide() {
-        const parentsByChild = new Map();
-        const childrenByParent = new Map();
-
-        for (const edge of this.relationships) {
-            if (!edge.fromPageId) continue;
-            const parent = this.pages.get(edge.fromPageId);
-            const child = this.pages.get(edge.toPageId);
-            if (!parent || !child) continue;
-
-            const way = {
-                relationshipId: edge.relationshipId,
-                actionType: edge.actionType,
-                navigationMethod: edge.navigationMethod,
-                triggerText: edge.triggerText,
-                elementType: edge.elementType,
-                traversed: edge.traversed
-            };
-            if (!parentsByChild.has(child.pageId)) {
-                parentsByChild.set(child.pageId, new Map());
-            }
-            const childParents = parentsByChild.get(child.pageId);
-            if (!childParents.has(parent.pageId)) {
-                childParents.set(parent.pageId, {
-                    pageId: parent.pageId,
-                    pageName: parent.title || parent.discoveryLabel || "Unknown",
-                    url: parent.url,
-                    ways: []
-                });
-            }
-            childParents.get(parent.pageId).ways.push(way);
-
-            if (!childrenByParent.has(parent.pageId)) {
-                childrenByParent.set(parent.pageId, new Map());
-            }
-            const parentChildren = childrenByParent.get(parent.pageId);
-            if (!parentChildren.has(child.pageId)) {
-                parentChildren.set(child.pageId, {
-                    pageId: child.pageId,
-                    pageName: child.title || child.discoveryLabel || "Unknown",
-                    url: child.url,
-                    visited: child.visited,
-                    ways: []
-                });
-            }
-            parentChildren.get(child.pageId).ways.push(way);
+    buildNavigationGraph(relationships) {
+        const parentPageIds = new Map();
+        const childPageIds = new Map();
+        for (const pageId of this.pages.keys()) {
+            parentPageIds.set(pageId, new Set());
+            childPageIds.set(pageId, new Set());
         }
-
-        const pages = [...this.pages.values()].map(page => ({
-            pageId: page.pageId,
-            pageName: page.title || page.discoveryLabel || "Unknown",
-            url: page.url,
-            visited: page.visited,
-            captures: [
-                ...page.captures.map(capture => ({ ...capture, type: "page" })),
-                ...page.interactions.map(capture => ({ ...capture, type: "interaction" }))
-            ],
-            parents: [...(parentsByChild.get(page.pageId)?.values() || [])],
-            children: [...(childrenByParent.get(page.pageId)?.values() || [])]
-        }));
-
-        const multipleParentPages = pages
-            .filter(page => page.parents.length > 1)
-            .map(page => ({
-                pageId: page.pageId,
-                pageName: page.pageName,
-                url: page.url,
-                parentPageIds: page.parents.map(parent => parent.pageId)
-            }));
-
+        for (const edge of relationships) {
+            if (!edge.fromPageId) continue;
+            parentPageIds.get(edge.toPageId)?.add(edge.fromPageId);
+            childPageIds.get(edge.fromPageId)?.add(edge.toPageId);
+        }
         return {
-            portal: this.portalId,
-            source: this.rebuildOnly
-                ? "rebuilt-from-captured-json"
-                : "crawler-observations",
-            description: "Each page lists every observed parent and child route. A route can be available without having been traversed during the crawl.",
-            summary: {
-                visitedPages: pages.filter(page => page.visited).length,
-                discoveredPages: pages.length,
-                pagesWithMultipleParents: multipleParentPages.length
-            },
-            pages,
-            pagesWithMultipleParents: multipleParentPages,
-            entryRoutes: this.relationships
+            nodes: [...this.pages.values()].map(page => ({
+                pageId: page.pageId,
+                parentPageIds: [...parentPageIds.get(page.pageId)],
+                childPageIds: [...childPageIds.get(page.pageId)]
+            })),
+            pagesWithMultipleParents: [...parentPageIds.entries()]
+                .filter(([, parents]) => parents.size > 1)
+                .map(([pageId, parents]) => ({
+                    pageId,
+                    parentPageIds: [...parents]
+                })),
+            entryPageIds: relationships
                 .filter(edge => !edge.fromPageId)
-                .map(edge => ({
-                relationshipId: edge.relationshipId,
-                toPageId: edge.toPageId,
-                toPageName: this.pages.get(edge.toPageId)?.title ||
-                    this.pages.get(edge.toPageId)?.discoveryLabel || "Unknown",
-                toUrl: this.pages.get(edge.toPageId)?.url || null,
-                actionType: edge.actionType,
-                navigationMethod: edge.navigationMethod,
-                triggerText: edge.triggerText,
-                elementType: edge.elementType,
-                sequence: edge.sequence,
-                traversed: edge.traversed
-            }))
+                .map(edge => edge.toPageId)
         };
+    }
+
+    normalizedHistory() {
+        return this.history.map(event => {
+            const page = this.pages.get(event.pageId) ||
+                this.pages.get(
+                    this.pageIdsByUrl.get(this.canonicalUrl(event.url))
+                );
+            const isPageVisit = event.type === "page_visit";
+            const interactionType = isPageVisit
+                ? null
+                : event.type === "interaction"
+                    ? event.interactionType || "interaction"
+                    : event.interactionType || event.type || "interaction";
+            const matchingInteraction = !isPageVisit && page
+                ? page.interactions.find(interaction =>
+                    (event.capture &&
+                        (interaction.jsonPath === event.capture ||
+                            interaction.capture === event.capture)) ||
+                    (event.label && interaction.label === event.label)
+                )
+                : null;
+            const capture = event.capture ||
+                (isPageVisit
+                    ? page?.captures.find(item => item.jsonPath)?.jsonPath
+                    : matchingInteraction?.jsonPath ||
+                        matchingInteraction?.capture ||
+                        page?.interactions.find(item => item.jsonPath)
+                            ?.jsonPath ||
+                        page?.captures.find(item => item.jsonPath)?.jsonPath) ||
+                null;
+
+            return {
+                ...event,
+                type: isPageVisit ? "page_visit" : "interaction",
+                sourceType: event.sourceType ||
+                    page?.sourceType ||
+                    sourceTypeForUrl(event.url),
+                capture,
+                ...(!isPageVisit ? { interactionType } : {})
+            };
+        });
     }
 
     documentationPages() {
@@ -1083,6 +1090,18 @@ class NavigationTracker {
     }
 
     writeFile(fileName, data) {
+        if (
+            fileName === "navigation-flow.json" &&
+            !validateNavigationFlow(data)
+        ) {
+            const details = validateNavigationFlow.errors
+                .map(error => `${error.instancePath} ${error.message}`)
+                .join("; ");
+            throw new Error(
+                `Navigation flow schema validation failed: ${details}`
+            );
+        }
+
         const outputPath = path.join(this.navigationRoot, fileName);
         const temporaryPath = `${outputPath}.tmp`;
         fs.writeFileSync(
@@ -1121,34 +1140,78 @@ class NavigationTracker {
                     interactions: page.interactions
                 }));
 
+            const serializeRelationship = edge => ({
+                relationshipId: edge.relationshipId,
+                fromPageId: edge.fromPageId,
+                toPageId: edge.toPageId,
+                actionType: edge.actionType,
+                navigationMethod: edge.navigationMethod,
+                triggerText: edge.triggerText,
+                elementType: edge.elementType,
+                sequence: edge.sequence,
+                timestamp: edge.observedAt,
+                traversed: edge.traversed,
+                isRecordDetail: edge.actionType === "data-detail"
+            });
+            const serializedRelationships =
+                this.relationships.map(serializeRelationship);
+            const structuralRelationships = serializedRelationships.filter(
+                edge => !edge.isRecordDetail
+            );
+            const recordRelationships = serializedRelationships.filter(
+                edge => edge.isRecordDetail
+            );
+
             const navigationFlow = {
+                schemaVersion: "2.0",
                 portal: this.portalId,
                 source: this.rebuildOnly
                     ? "rebuilt-from-captured-json"
                     : "crawler-observations",
-                history: this.history,
-                pages: [...this.pages.values()].map(page => ({
-                    pageId: page.pageId,
-                    url: page.url,
-                    title: page.title,
-                    discoveryLabel: page.discoveryLabel,
-                    visited: page.visited
-                })),
-                relationships: this.relationships.map(edge => ({
-                    relationshipId: edge.relationshipId,
-                    fromPageId: edge.fromPageId,
-                    toPageId: edge.toPageId,
-                    actionType: edge.actionType,
-                    navigationMethod: edge.navigationMethod,
-                    triggerText: edge.triggerText,
-                    elementType: edge.elementType,
-                    sequence: edge.sequence,
-                    timestamp: edge.observedAt,
-                    traversed: edge.traversed
-                })),
-                ...(this.portalId === "admin"
-                    ? { navigationGraph: this.buildNavigationGuide() }
-                    : {})
+                historySource: this.historySource ||
+                    (this.rebuildOnly
+                        ? "rebuilt-from-captured-json"
+                        : "crawler-observations"),
+                history: this.normalizedHistory(),
+                pages: [...this.pages.values()].map(page => {
+                    const captures = [
+                        ...page.captures.map(capture => ({
+                            ...capture,
+                            type: "page"
+                        })),
+                        ...page.interactions.map(interaction => ({
+                            ...interaction,
+                            type: "interaction",
+                            interactionType: interaction.interactionType ||
+                                interaction.type
+                        }))
+                    ];
+                    const mainCapture = captures.find(
+                        capture => capture.type === "page" &&
+                            capture.jsonPath
+                    ) || captures.find(capture => capture.jsonPath);
+                    return {
+                        pageId: page.pageId,
+                        url: page.url,
+                        sourceType: page.sourceType,
+                        title: page.title,
+                        discoveryLabel: page.discoveryLabel,
+                        visited: page.visited,
+                        capture: mainCapture?.jsonPath || null,
+                        captures: captures.map(capture => ({
+                            type: capture.type,
+                            interactionType: capture.interactionType || null,
+                            label: capture.label || capture.captureLabel || null,
+                            jsonPath: capture.jsonPath,
+                            screenshotPath: capture.screenshotPath
+                        }))
+                    };
+                }),
+                relationships: structuralRelationships,
+                recordRelationships,
+                navigationGraph: this.buildNavigationGraph(
+                    structuralRelationships
+                )
             };
 
             let flowWritten = false;
