@@ -4,8 +4,6 @@ const { extractPageData } = require("./dataExtractor");
 const { saveScreenshot } = require("./screenshot");
 const { savePageOutput } = require("./outputManager");
 const { runPasswordRecoveryWorkflow } = require("./passwordRecoveryWorkflow");
-const { decideForgotPassword } = require("../sitemap/crawlState");
-const { attachForgotPasswordCallbacks } = require("../sitemap/siteSitemapRunner");
 
 async function capturePasswordRecoveryPage(
     page,
@@ -13,30 +11,11 @@ async function capturePasswordRecoveryPage(
     crawlerConfig,
     outputConfig
 ) {
-    const outputRoot = path.resolve(
-        process.cwd(),
-        outputConfig.folder || "output"
-    );
-    const decision = decideForgotPassword(
-        site,
-        outputRoot,
-        crawlerConfig.incremental?.forgotPasswordCooldownMinutes
-    );
-    if (!decision.run) {
-        console.log(
-            `${site.name}: Forgot Password workflow skipped (${decision.reason}). ` +
-            "Run with --forgot to do it again."
-        );
-        return false;
-    }
-    console.log(`${site.name}: Running Forgot Password workflow (${decision.reason}).`);
-
     return runPasswordRecoveryWorkflow(
         page,
         site,
         crawlerConfig,
-        outputConfig,
-        attachForgotPasswordCallbacks(site)
+        outputConfig
     );
 }
 

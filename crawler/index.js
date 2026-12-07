@@ -1,43 +1,36 @@
+
 const { runPublicCrawler } = require("./sites/public");
 const { runAdminCrawler } = require("./sites/admin");
 const { runClientCrawler } = require("./sites/client");
 
-async function runCrawler(input) {
-    const cliOptions = typeof input === "string"
-        ? { siteName: input }
-        : (input || {});
-
+async function runCrawler(siteName) {
     const crawlers = {
         public: runPublicCrawler,
         client: runClientCrawler,
         admin: runAdminCrawler
     };
 
-    const selectedSite = cliOptions.siteName === undefined || cliOptions.siteName === null
+    const selectedSite = siteName === undefined || siteName === null
         ? null
-        : String(cliOptions.siteName).trim().toLowerCase();
+        : String(siteName).trim().toLowerCase();
 
     if (
         selectedSite !== null &&
         !Object.prototype.hasOwnProperty.call(crawlers, selectedSite)
     ) {
         throw new Error(
-            `Unknown portal "${cliOptions.siteName}". Choose public, client, or admin.`
+            `Unknown portal "${siteName}". Choose public, client, or admin.`
         );
     }
 
     console.log("========== CRAWLER STARTED ==========");
-    if (cliOptions.dryRun) {
-        console.log("[DRY-RUN MODE] No pages will be crawled or written to output/.");
-    }
 
     const portals = selectedSite
         ? [selectedSite]
         : ["public", "client", "admin"];
-
     const results = await Promise.allSettled(portals.map(async portal => {
         try {
-            await crawlers[portal](cliOptions);
+            await crawlers[portal]();
         } catch (error) {
             const message = error && error.message
                 ? error.message
