@@ -40,7 +40,7 @@
     }
   ],
   "browser": {
-    "headless": false,
+    "headless": true,
     "width": 1440,
     "height": 900
   },
