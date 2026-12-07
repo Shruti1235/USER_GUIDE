@@ -74,8 +74,6 @@ function getClientDataDetailEndpoint(pageUrl) {
     }
 }
 
-<<<<<<< HEAD
-=======
 function isClientWageDeterminationDetail(pageUrl) {
     try {
         const url = new URL(pageUrl);
@@ -90,7 +88,6 @@ function isClientWageDeterminationDetail(pageUrl) {
     }
 }
 
->>>>>>> b454b7cf685dc6f58144e59307d4787fce1e878b
 function isClientSavedFilterUrl(pageUrl) {
     try {
         const url = new URL(pageUrl);
@@ -99,43 +96,6 @@ function isClientSavedFilterUrl(pageUrl) {
             url.search.length > 0;
     } catch {
         return false;
-<<<<<<< HEAD
-=======
-    }
-}
-
-function isClientNotificationsQueryUrl(pageUrl) {
-    try {
-        const url = new URL(pageUrl);
-        return url.hostname.toLowerCase() === "asponte-stg.nlproducts.net" &&
-            url.pathname.replace(/\/+$/, "").toLowerCase() === "/notifications" &&
-            url.search.length > 0;
-    } catch {
-        return false;
-    }
-}
-
-function shouldCrawlUrl(pageUrl, { site } = {}) {
-    if (isClientNotificationsQueryUrl(pageUrl)) {
-        return false;
-    }
-
-    if (site && isClientWageDeterminationDetail(pageUrl)) {
-        if (site.clientWageDeterminationDetailSeen) {
-            return false;
-        }
-        site.clientWageDeterminationDetailSeen = true;
-        return true;
-    }
-
-    if (isClientSavedFilterUrl(pageUrl)) {
-        return false;
-    }
-
-    const endpoint = getClientDataDetailEndpoint(pageUrl);
-    if (!endpoint || !site) {
-        return true;
->>>>>>> b454b7cf685dc6f58144e59307d4787fce1e878b
     }
 }
 
@@ -167,13 +127,21 @@ function isClientDataRecordDetail(pageUrl) {
 }
 
 function shouldCrawlUrl(pageUrl, { site } = {}) {
-    // Keep category pages and one-ID record URLs crawlable. Exclude only URLs
-    // that continue beneath that record ID, which can create repeated captures.
-    if (isClientDataRecordDetail(pageUrl)) {
+    if (isClientNotificationsQueryUrl(pageUrl)) {
         return false;
     }
 
-    if (isClientNotificationsQueryUrl(pageUrl)) {
+    if (site && isClientWageDeterminationDetail(pageUrl)) {
+        if (site.clientWageDeterminationDetailSeen) {
+            return false;
+        }
+        site.clientWageDeterminationDetailSeen = true;
+        return true;
+    }
+
+    // Keep category pages and one-ID record URLs crawlable. Exclude only URLs
+    // that continue beneath that record ID, which can create repeated captures.
+    if (isClientDataRecordDetail(pageUrl)) {
         return false;
     }
 
@@ -245,13 +213,10 @@ async function waitForClientFilterPageReady(page, pageUrl) {
 
 async function afterPageReady({ page, pageUrl, site }) {
     await waitForClientFilterPageReady(page, pageUrl);
-<<<<<<< HEAD
-=======
 
     if (isClientWageDeterminationDetail(pageUrl)) {
         site.clientWageDeterminationDetailSeen = true;
     }
->>>>>>> b454b7cf685dc6f58144e59307d4787fce1e878b
     const endpoint = getClientDataDetailEndpoint(pageUrl);
     if (endpoint) {
         site.clientDataDetailEndpoints ||= new Set();
