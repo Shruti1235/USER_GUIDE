@@ -13,7 +13,8 @@ const DETAIL_SIDEBARS = [
     "[class*='side-nav' i]",
     "[class*='sidenav' i]",
     "nav[aria-orientation='vertical']",
-    "[role='tablist'][aria-orientation='vertical']"
+    "[role='tablist'][aria-orientation='vertical']",
+    "main"
 ].join(", ");
 
 const SIDEBAR_CONTROLS = [
@@ -30,7 +31,79 @@ const SIDEBAR_CONTROLS = [
     "[tabindex]:not([tabindex='-1'])"
 ].join(", ");
 
-function getDetailIdentity(pageUrl) {
+const OPEN_MODAL_SELECTOR = [
+    ".modal.show",
+    ".modal[style*='display: block']",
+    "[role='dialog']:not([aria-hidden='true'])",
+    "[aria-modal='true']",
+    ".swal2-popup",
+    ".ant-modal",
+    ".MuiDialog-root",
+    ".offcanvas.show"
+].join(", ");
+
+const GLOBAL_IGNORED_LABELS = new Set([
+    "print",
+    "export",
+    "download",
+    "share",
+    "copy link",
+    "back",
+    "on the same page"
+]);
+
+const ENDPOINT_SIDEBAR_RULES = {
+    award: {
+        allow: ["subsidiaries"],
+        ignore: ["award overview", "overview", "key details"]
+    },
+    vehicle: {
+        allow: ["prime awardees", "task orders"],
+        ignore: ["key details", "spend by agencies", "classifications"]
+    },
+    agency: {
+        allow: [
+            "award spending",
+            "vendors",
+            "classifications",
+            "solicitations",
+            "hierarchy"
+        ],
+        ignore: []
+    },
+    contract: {
+        allow: ["task orders"],
+        ignore: ["contract overview"]
+    },
+    vendor: {
+        allow: [
+            "contracts",
+            "awards",
+            "classifications",
+            "state",
+            "as a subcontractor",
+            "as a prime"
+        ],
+        ignore: ["vendor overview", "overview", "key details"]
+    },
+    "wage-determination": {
+        allow: ["states & counties", "document", "history"],
+        ignore: ["on the same page", "print"]
+    }
+};
+
+function isAllowedPublicHost(hostname, site) {
+    const host = String(hostname || "").toLowerCase();
+    const configuredHost = site?.parsedStartUrl?.hostname?.toLowerCase();
+    return (
+        host === "www.nlproducts.net" ||
+        host === "www.govcon360.ai" ||
+        host === "govcon360.ai" ||
+        (Boolean(configuredHost) && host === configuredHost)
+    );
+}
+
+function getDetailIdentity(pageUrl, site = null) {
     let url;
     try {
         url = new URL(pageUrl);
@@ -38,7 +111,7 @@ function getDetailIdentity(pageUrl) {
         return null;
     }
 
-    if (url.hostname.toLowerCase() !== "www.nlproducts.net") {
+    if (!isAllowedPublicHost(url.hostname, site)) {
         return null;
     }
 
@@ -55,6 +128,10 @@ function getDetailIdentity(pageUrl) {
     }
 
     const endpoint = segments[1].toLowerCase();
+    if (!ENDPOINT_SIDEBAR_RULES[endpoint]) {
+        return null;
+    }
+
     const pageFolder = endpoint === "award" &&
         segments[2].toUpperCase() === "NUDD"
         ? "award-NUDD"
@@ -63,37 +140,32 @@ function getDetailIdentity(pageUrl) {
     return {
         endpoint,
         pageUrl: url.href,
-        workflowFolder: `${endpoint}-detail-workflow`,
+        baseWorkflowSlug: `${endpoint}-detail-workflow`,
         pageFolder
     };
 }
 
-function allocateFolderNumber(site, outputRoot) {
-    if (!Number.isInteger(site.publicDetailWorkflowSequence)) {
-        const pagesRoot = path.join(outputRoot, "public", "pages");
-        let highestExistingNumber = 0;
-        if (fs.existsSync(pagesRoot)) {
-            for (const entry of fs.readdirSync(pagesRoot, {
-                withFileTypes: true
-            })) {
-                if (!entry.isDirectory()) {
-                    continue;
-                }
-                const match = entry.name.match(/^(\d+)-/);
-                if (!match || /-detail-workflow$/i.test(entry.name)) {
-                    continue;
-                }
-                highestExistingNumber = Math.max(
-                    highestExistingNumber,
-                    Number(match[1])
-                );
-            }
-        }
-        site.publicDetailWorkflowSequence = highestExistingNumber;
+function resolveWorkflowFolderName(site, outputRoot, baseSlug) {
+    const cleanSlug = String(baseSlug).replace(/^(?:\d+-)+/, "");
+    if (
+        Number.isInteger(site.currentWorkflowPageNumber) &&
+        site.currentWorkflowPageNumber > 0
+    ) {
+        return `${String(site.currentWorkflowPageNumber).padStart(3, "0")}-${cleanSlug}`;
     }
 
-    site.publicDetailWorkflowSequence++;
-    return String(site.publicDetailWorkflowSequence).padStart(3, "0");
+    const pagesRoot = path.join(outputRoot, "public", "pages");
+    const usedNumbers = new Set();
+    if (fs.existsSync(pagesRoot)) {
+        for (const entry of fs.readdirSync(pagesRoot, { withFileTypes: true })) {
+            if (!entry.isDirectory()) continue;
+            const match = entry.name.match(/^(\d+)-/);
+            if (match) usedNumbers.add(Number(match[1]));
+        }
+    }
+    let nextNum = 1;
+    while (usedNumbers.has(nextNum)) nextNum++;
+    return `${String(nextNum).padStart(3, "0")}-${cleanSlug}`;
 }
 
 function slugifyStateName(label, fallback) {
@@ -103,31 +175,61 @@ function slugifyStateName(label, fallback) {
         .replace(/^-|-$/g, "") || fallback;
 }
 
-async function firstVisible(locator) {
-    for (let index = 0; index < await locator.count(); index++) {
-        const candidate = locator.nth(index);
-        if (await candidate.isVisible()) {
-            return candidate;
-        }
+function normalizeLabel(label) {
+    return String(label || "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase();
+}
+
+async function waitForDetailPanelSettled(page) {
+    try {
+        await page.waitForFunction(() => {
+            const main = document.querySelector(
+                "main, [role='main'], #content, #main-content"
+            ) || document.body;
+            const loading = Array.from(main.querySelectorAll(
+                "[aria-busy='true'], [role='progressbar'], " +
+                ".page-skeleton, .main-loader, " +
+                "[class*='spinner' i], [class*='loading' i], " +
+                "[class*='loader' i], [class*='skeleton' i]"
+            )).some(element => {
+                const style = window.getComputedStyle(element);
+                return (
+                    style.display !== "none" &&
+                    style.visibility !== "hidden" &&
+                    Number.parseFloat(style.opacity) !== 0 &&
+                    element.getClientRects().length > 0
+                );
+            });
+            return !loading;
+        }, null, { timeout: 25000, polling: 250 });
+    } catch {
+        // Proceed with current rendered state if a background indicator persists.
     }
-    return null;
+    await waitForPageReady(page, { waitForStableContent: true });
+}
+
+async function hasVisibleModal(page) {
+    return page.locator(OPEN_MODAL_SELECTOR).first()
+        .isVisible().catch(() => false);
 }
 
 async function captureState(
     page,
     site,
     identity,
+    workflowFolderName,
     stateName,
     interaction = null
 ) {
+    const cleanStateName = String(stateName).replace(/^(?:\d+-)+/, "");
+    const modalOpen = Boolean(interaction) && await hasVisibleModal(page);
     const pageData = await extractPageData(page, {
-        excludeSelectors: ["footer", "[role='contentinfo']"]
+        excludeSelectors: ["footer", "[role='contentinfo']"],
+        topmostLayerOnly: modalOpen
     });
-    const numberedStateName = `${allocateFolderNumber(
-        site,
-        site.publicOutputConfig.outputRoot
-    )}-${stateName}`;
-    pageData.captureLabel = numberedStateName;
+    pageData.captureLabel = cleanStateName;
     pageData.pageInfo.url = identity.pageUrl;
 
     const output = site.publicOutputConfig;
@@ -139,16 +241,17 @@ async function captureState(
         output.outputRoot,
         "public",
         "pages",
-        identity.workflowFolder,
-        numberedStateName
+        workflowFolderName,
+        cleanStateName
     );
     fs.mkdirSync(stateFolder, { recursive: true });
 
-    const jsonPath = path.join(stateFolder, `${numberedStateName}.json`);
+    const jsonPath = path.join(stateFolder, `${cleanStateName}.json`);
     const screenshotPath = path.join(stateFolder, "screenshot.png");
     if (interaction) {
         pageData.interaction = {
             ...interaction,
+            type: modalOpen ? "modal" : interaction.type,
             parentUrl: identity.pageUrl
         };
     }
@@ -175,10 +278,17 @@ async function captureState(
     }
 }
 
-async function collectSidebarControls(page, pageUrl) {
+async function collectSidebarControls(page, pageUrl, endpoint) {
+    const rules = ENDPOINT_SIDEBAR_RULES[endpoint] || null;
+    const allowList = rules?.allow || null;
+    const ignoreSet = new Set([
+        ...GLOBAL_IGNORED_LABELS,
+        ...(rules?.ignore || [])
+    ]);
+
     const sidebars = page.locator(DETAIL_SIDEBARS);
-    const controlsToClick = [];
-    const seenControls = new Set();
+    const candidates = [];
+    const seenLabels = new Set();
 
     for (let sidebarIndex = 0; sidebarIndex < await sidebars.count(); sidebarIndex++) {
         const controls = sidebars.nth(sidebarIndex).locator(SIDEBAR_CONTROLS);
@@ -202,6 +312,8 @@ async function collectSidebarControls(page, pageUrl) {
                         "[role='checkbox'], [role='switch'], [aria-checked]"
                     ) ||
                     element.closest(
+                        "header, nav[aria-label*='main' i], " +
+                        ".modal.show, [role='dialog'], [aria-modal='true'], " +
                         "[class*='filter' i], [id*='filter' i], " +
                         "[class*='faq' i], [id*='faq' i], .accordion"
                     )
@@ -242,32 +354,48 @@ async function collectSidebarControls(page, pageUrl) {
                 return { text, ariaLabel, title, href, className, active };
             }, pageUrl);
 
-            if (!details || details.active) {
+            if (!details) {
                 continue;
             }
 
-            const label = details.text || details.ariaLabel || details.title ||
-                `sidebar-state-${controlsToClick.length + 1}`;
-            const key = [
-                details.href || "",
-                details.ariaLabel,
-                details.title,
-                details.text,
-                details.className
-            ].join("|");
-            if (seenControls.has(key)) {
+            const label = details.text || details.ariaLabel || details.title;
+            const normLabel = normalizeLabel(label);
+            if (!normLabel || ignoreSet.has(normLabel)) {
                 continue;
             }
-            seenControls.add(key);
-            controlsToClick.push({ sidebarIndex, controlIndex, label });
+
+            if (allowList && !allowList.includes(normLabel)) {
+                continue;
+            }
+
+            if (!allowList && details.active) {
+                continue;
+            }
+
+            if (seenLabels.has(normLabel)) {
+                continue;
+            }
+            seenLabels.add(normLabel);
+            candidates.push({
+                sidebarIndex,
+                controlIndex,
+                label,
+                normLabel
+            });
         }
     }
 
-    return controlsToClick;
+    if (allowList) {
+        candidates.sort(
+            (a, b) => allowList.indexOf(a.normLabel) - allowList.indexOf(b.normLabel)
+        );
+    }
+
+    return candidates;
 }
 
 async function runPublicDataDetailWorkflow({ page, site, pageUrl }) {
-    const identity = getDetailIdentity(pageUrl);
+    const identity = getDetailIdentity(pageUrl, site);
     if (!identity) {
         return false;
     }
@@ -278,11 +406,44 @@ async function runPublicDataDetailWorkflow({ page, site, pageUrl }) {
     if (!output?.outputRoot) {
         throw new Error("Public data detail workflow output configuration is missing.");
     }
-    identity.workflowFolder = `${allocateFolderNumber(site, output.outputRoot)}-${identity.workflowFolder}`;
 
-    await captureState(page, site, identity, identity.pageFolder);
+    await page.evaluate(() => {
+        window.print = () => {};
+    });
 
-    const controlsToClick = await collectSidebarControls(page, identity.pageUrl);
+    await waitForDetailPanelSettled(page);
+    if (ENDPOINT_SIDEBAR_RULES[identity.endpoint]?.allow?.length) {
+        const expectedLabels = ENDPOINT_SIDEBAR_RULES[identity.endpoint].allow;
+        await page.waitForFunction(
+            labels => {
+                const bodyText = (document.body.innerText || "").toLowerCase();
+                return labels.some(label => bodyText.includes(label));
+            },
+            expectedLabels,
+            { timeout: 15000, polling: 250 }
+        ).catch(() => {});
+    }
+
+    const workflowFolderName = resolveWorkflowFolderName(
+        site,
+        output.outputRoot,
+        identity.baseWorkflowSlug
+    );
+    site.lastWorkflowFolderName = workflowFolderName;
+
+    await captureState(
+        page,
+        site,
+        identity,
+        workflowFolderName,
+        identity.pageFolder
+    );
+
+    const controlsToClick = await collectSidebarControls(
+        page,
+        identity.pageUrl,
+        identity.endpoint
+    );
     const initialVisibleText = (await page.locator("body").innerText())
         .replace(/\s+/g, " ")
         .trim();
@@ -297,7 +458,10 @@ async function runPublicDataDetailWorkflow({ page, site, pageUrl }) {
             continue;
         }
 
-        await control.click();
+        console.log(
+            `Clicking ${identity.endpoint} sidebar item: "${controlInfo.label}"`
+        );
+        await control.click({ timeout: 10000 });
         const currentUrl = new URL(page.url());
         const originalUrl = new URL(identity.pageUrl);
         if (
@@ -309,7 +473,7 @@ async function runPublicDataDetailWorkflow({ page, site, pageUrl }) {
                 waitUntil: "domcontentloaded",
                 timeout: 90000
             });
-            await waitForPageReady(page, { waitForStableContent: true });
+            await waitForDetailPanelSettled(page);
             continue;
         }
 
@@ -319,7 +483,7 @@ async function runPublicDataDetailWorkflow({ page, site, pageUrl }) {
             }, identity.pageUrl);
         }
 
-        await waitForPageReady(page, { waitForStableContent: true });
+        await waitForDetailPanelSettled(page);
         const visibleText = (await page.locator("body").innerText())
             .replace(/\s+/g, " ")
             .trim();
@@ -332,17 +496,24 @@ async function runPublicDataDetailWorkflow({ page, site, pageUrl }) {
             controlInfo.label,
             `sidebar-state-${seenContent.size}`
         );
-        await captureState(page, site, identity, stateName, {
-            type: "sidebar",
-            label: controlInfo.label
-        });
+        await captureState(
+            page,
+            site,
+            identity,
+            workflowFolderName,
+            stateName,
+            {
+                type: "sidebar",
+                label: controlInfo.label
+            }
+        );
     }
 
     await page.goto(identity.pageUrl, {
         waitUntil: "domcontentloaded",
         timeout: 90000
     });
-    await waitForPageReady(page, { waitForStableContent: true });
+    await waitForDetailPanelSettled(page);
 
     site.publicDetailCaptureUrls ||= new Set();
     site.publicDetailCaptureUrls.add(identity.pageUrl);

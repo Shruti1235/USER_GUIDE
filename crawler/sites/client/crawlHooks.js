@@ -74,6 +74,23 @@ function getClientDataDetailEndpoint(pageUrl) {
     }
 }
 
+<<<<<<< HEAD
+=======
+function isClientWageDeterminationDetail(pageUrl) {
+    try {
+        const url = new URL(pageUrl);
+        const segments = url.pathname.split("/").filter(Boolean);
+        return url.hostname.toLowerCase() === "asponte-stg.nlproducts.net" &&
+            segments.length === 4 &&
+            segments[0].toLowerCase() === "data" &&
+            segments[1].toLowerCase() === "wage-determination" &&
+            Boolean(segments[2] && segments[3]);
+    } catch {
+        return false;
+    }
+}
+
+>>>>>>> b454b7cf685dc6f58144e59307d4787fce1e878b
 function isClientSavedFilterUrl(pageUrl) {
     try {
         const url = new URL(pageUrl);
@@ -82,6 +99,43 @@ function isClientSavedFilterUrl(pageUrl) {
             url.search.length > 0;
     } catch {
         return false;
+<<<<<<< HEAD
+=======
+    }
+}
+
+function isClientNotificationsQueryUrl(pageUrl) {
+    try {
+        const url = new URL(pageUrl);
+        return url.hostname.toLowerCase() === "asponte-stg.nlproducts.net" &&
+            url.pathname.replace(/\/+$/, "").toLowerCase() === "/notifications" &&
+            url.search.length > 0;
+    } catch {
+        return false;
+    }
+}
+
+function shouldCrawlUrl(pageUrl, { site } = {}) {
+    if (isClientNotificationsQueryUrl(pageUrl)) {
+        return false;
+    }
+
+    if (site && isClientWageDeterminationDetail(pageUrl)) {
+        if (site.clientWageDeterminationDetailSeen) {
+            return false;
+        }
+        site.clientWageDeterminationDetailSeen = true;
+        return true;
+    }
+
+    if (isClientSavedFilterUrl(pageUrl)) {
+        return false;
+    }
+
+    const endpoint = getClientDataDetailEndpoint(pageUrl);
+    if (!endpoint || !site) {
+        return true;
+>>>>>>> b454b7cf685dc6f58144e59307d4787fce1e878b
     }
 }
 
@@ -191,6 +245,13 @@ async function waitForClientFilterPageReady(page, pageUrl) {
 
 async function afterPageReady({ page, pageUrl, site }) {
     await waitForClientFilterPageReady(page, pageUrl);
+<<<<<<< HEAD
+=======
+
+    if (isClientWageDeterminationDetail(pageUrl)) {
+        site.clientWageDeterminationDetailSeen = true;
+    }
+>>>>>>> b454b7cf685dc6f58144e59307d4787fce1e878b
     const endpoint = getClientDataDetailEndpoint(pageUrl);
     if (endpoint) {
         site.clientDataDetailEndpoints ||= new Set();

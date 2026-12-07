@@ -1,3 +1,5 @@
+const crypto = require("crypto");
+const fs = require("fs");
 const path = require("path");
 
 const {
@@ -14,6 +16,14 @@ const {
 } = require("./screenshot");
 const { savePageOutput } = require("./outputManager");
 const { crawlInteractiveStates } = require("./interactionCrawler");
+
+function computeContentHash(pageData) {
+    const normalized = (pageData.pageText || "")
+        .replace(/\s+/g, " ")
+        .trim();
+    return crypto.createHash("sha256").update(normalized).digest("hex");
+}
+
 const DATA_DETAIL_SIDEBARS = [
     "aside",
     "[role='complementary']",
@@ -105,7 +115,6 @@ async function crawlDataDetailSidebarStates({
                     return null;
                 }
 
-                // Never click FAQ/accordion items, filter options or checkboxes.
                 if (
                     element.closest(
                         "[class*='filter' i], [id*='filter' i], " +
@@ -252,9 +261,7 @@ async function crawlDataDetailSidebarStates({
         }
         await waitForPageReady(page, { waitForStableContent: true });
 
-        const pageData = await extractPageData(page, {
-            excludeSelectors: ["footer", "[role='contentinfo']"]
-        });
+        const pageData = await extractPageData(page);
         const visibleText = (await page.locator("body").innerText())
             .replace(/\s+/g, " ")
             .trim();
@@ -309,19 +316,18 @@ async function crawlWebsite({
     site,
     crawlerConfig,
     outputConfig,
-    siteHooks = {}
+    siteHooks = {},
+    incrementalContext = null
 }) {
     console.log("\n======================================");
     console.log(`STARTING CRAWL: ${site.name}`);
     console.log("======================================\n");
 
-    // Resolve the output directory.
     const outputRoot = path.resolve(
         process.cwd(),
         outputConfig.folder || "output"
     );
 
-    // Starting URL for this website.
     const startUrl = normalizeUrl(
         site.crawlStartUrl,
         site,
@@ -332,36 +338,50 @@ async function crawlWebsite({
         throw new Error(`${site.name}: Invalid crawling start URL.`);
     }
 
-    // Do not allow the crawler to revisit the login page.
     const loginUrl = site.loginUrl
         ? normalizeUrl(site.loginUrl, site, crawlerConfig)
         : null;
 
-    // URLs waiting to be crawled.
-    const queue = [startUrl];
+    const isIncrementalPlan = Array.isArray(incrementalContext?.urlsToCrawl);
+    const initialUrls = isIncrementalPlan
+        ? incrementalContext.urlsToCrawl
+        : [startUrl];
 
-    // URLs already added to the queue.
-    const queuedUrls = new Set([startUrl]);
-
-    // URLs already visited.
+    const queue = [...initialUrls];
+    const queuedUrls = new Set(initialUrls);
     const visitedUrls = new Set();
 
-    let pageCount = 0;
+    const sitePagesRoot = path.join(outputRoot, site.id, "pages");
+    function getNextAvailablePageNumber() {
+        const usedNumbers = new Set();
+        if (fs.existsSync(sitePagesRoot)) {
+            for (const entry of fs.readdirSync(sitePagesRoot, { withFileTypes: true })) {
+                if (!entry.isDirectory()) continue;
+                const match = entry.name.match(/^(\d+)-/);
+                if (match) {
+                    usedNumbers.add(Number(match[1]));
+                }
+            }
+        }
+        let candidate = 1;
+        while (usedNumbers.has(candidate)) {
+            candidate++;
+        }
+        return candidate;
+    }
+
+    let pageCount = fs.existsSync(sitePagesRoot)
+        ? fs.readdirSync(sitePagesRoot, { withFileTypes: true })
+            .filter(d => d.isDirectory() && /^(\d+)-/.test(d.name)).length
+        : 0;
     const failedPages = [];
 
-    // Controls in header/nav/sidebar are captured once per site, not on every page.
     const seenInteractionControls = new Set();
-
-    // Forms already screenshotted (or already visible) per page path.
     const seenFormShots = new Set();
 
     const maxPages = crawlerConfig.maxPages;
 
-    // Continue while there are URLs left to crawl.
     while (queue.length > 0) {
-
-        // Stop if the configured page limit is reached.
-        // A value of 0 means unlimited crawling.
         if (maxPages > 0 && pageCount >= maxPages) {
             console.log(
                 `${site.name}: Maximum page limit (${maxPages}) reached.`
@@ -371,26 +391,29 @@ async function crawlWebsite({
 
         const currentUrl = queue.shift();
 
-        // Skip URLs already visited.
         if (visitedUrls.has(currentUrl)) {
             continue;
         }
 
-        // Mark the URL as visited.
         visitedUrls.add(currentUrl);
 
         console.log("\n--------------------------------------");
         console.log(`Crawling page: ${currentUrl}`);
         console.log("--------------------------------------");
 
+        const reservedNumberForAttempt = getNextAvailablePageNumber();
+        site.currentWorkflowPageNumber = reservedNumberForAttempt;
+        site.lastWorkflowFolderName = null;
+
         try {
-            // Open the page.
-            await page.goto(currentUrl, {
+            const response = await page.goto(currentUrl, {
                 waitUntil: crawlerConfig.waitUntil,
                 timeout: crawlerConfig.timeout
             });
+            const responseHeaders = response ? response.headers() : {};
+            const etag = responseHeaders["etag"] || null;
+            const lastModified = responseHeaders["last-modified"] || null;
 
-            // Get the actual URL after redirects.
             const finalUrl = normalizeUrl(
                 page.url(),
                 site,
@@ -402,7 +425,6 @@ async function crawlWebsite({
                 continue;
             }
 
-            // Avoid saving the same final page twice.
             if (finalUrl !== currentUrl && visitedUrls.has(finalUrl)) {
                 console.log("Page already visited after redirect. Skipping.");
                 continue;
@@ -410,35 +432,71 @@ async function crawlWebsite({
 
             visitedUrls.add(finalUrl);
 
-            // Do not crawl a login page as normal content.
             if (loginUrl && finalUrl === loginUrl) {
                 console.log("Login page detected. Skipping.");
                 continue;
             }
 
-            // Readiness checks below return as soon as page content is ready;
-            // avoid an unconditional delay on every page. Data listings use
-            // their table-specific readiness condition in waitForPageReady.
+            const existingRecord =
+                incrementalContext?.state?.urls?.[finalUrl] ||
+                incrementalContext?.state?.urls?.[currentUrl] ||
+                null;
+            const rawExistingFolder = existingRecord?.folderName || null;
+            const existingFolderName =
+                rawExistingFolder &&
+                rawExistingFolder !== "__workflow__" &&
+                fs.existsSync(path.join(sitePagesRoot, rawExistingFolder))
+                    ? rawExistingFolder
+                    : null;
+            const assignedPageNumber = existingFolderName
+                ? Number((existingFolderName.match(/^(\d+)-/) || [])[1]) || reservedNumberForAttempt
+                : reservedNumberForAttempt;
+            site.currentWorkflowPageNumber = assignedPageNumber;
+
+            const isVerifyOnly =
+                incrementalContext?.verifyOnlyUrls?.has(finalUrl) ||
+                incrementalContext?.verifyOnlyUrls?.has(currentUrl);
+
             await waitForPageReady(page, {
                 waitForStableContent: true,
                 waitForDashboardData: Boolean(
                     siteHooks.waitForDashboardData?.(finalUrl)
                 )
             });
+
+            if (isVerifyOnly) {
+                const probeData = await extractPageData(page, {
+                    ...(siteHooks.extractOptions || {})
+                });
+                const probeHash = computeContentHash(probeData);
+                if (
+                    existingRecord?.contentHash &&
+                    existingRecord.contentHash === probeHash
+                ) {
+                    console.log(
+                        `${site.name}: Discovered page unchanged (hash match); ` +
+                        `skipping overwrite for ${finalUrl}.`
+                    );
+                    incrementalContext?.onPageUnchanged?.({
+                        requestedUrl: currentUrl,
+                        finalUrl
+                    });
+                    continue;
+                }
+            }
+
             await siteHooks.afterPageReady?.({ page, site, pageUrl: finalUrl });
             await site.navigationTracker?.observeNavigation(page);
 
-            // Extract information from the current page.
             console.log("Extracting page information...");
 
             await siteHooks.beforeExtract?.({ page, site, pageUrl: finalUrl });
             const pageData = await extractPageData(page, {
-                excludeSelectors: ["footer", "[role='contentinfo']"],
                 ...(siteHooks.extractOptions || {})
             });
+            const contentHash = computeContentHash(pageData);
 
-            // Save JSON and prepare the screenshot path.
-            const nextPageNumber = pageCount + 1;
+            let savedFolderName = existingFolderName;
 
             const skipPageCapture = Boolean(
                 siteHooks.skipPageCapture?.({
@@ -448,16 +506,27 @@ async function crawlWebsite({
                 })
             );
             if (skipPageCapture) {
+                const detectedWorkflowFolder =
+                    site.lastWorkflowFolderName ||
+                    (fs.existsSync(sitePagesRoot)
+                        ? fs.readdirSync(sitePagesRoot)
+                            .find(name => name.startsWith(`${String(assignedPageNumber).padStart(3, "0")}-`))
+                        : null);
+                savedFolderName = existingFolderName || detectedWorkflowFolder || "__workflow__";
                 console.log(
                     `${site.name}: Default capture skipped because the ` +
                     "site workflow saved this page."
                 );
             } else {
+                const fallbackPageNumber = existingFolderName
+                    ? assignedPageNumber
+                    : getNextAvailablePageNumber();
                 const outputPaths = savePageOutput({
                     outputRoot,
                     siteId: site.id,
-                    pageNumber: nextPageNumber,
+                    pageNumber: fallbackPageNumber,
                     pageData,
+                    existingFolderName,
                     screenshotsEnabled: outputConfig.saveScreenshots,
                     navigationTracker: site.navigationTracker,
                     navigationContext: {
@@ -465,8 +534,8 @@ async function crawlWebsite({
                         requestedUrl: currentUrl
                     }
                 });
+                savedFolderName = path.basename(outputPaths.pageFolder);
 
-                // Save viewport screenshot.
                 if (outputConfig.saveScreenshots) {
                     await saveScreenshot(
                         page,
@@ -474,7 +543,6 @@ async function crawlWebsite({
                         { allowFontFallback: siteHooks.allowFontFallback !== false }
                     );
 
-                    // Extra screenshots only for forms that sit below the fold.
                     if (shouldCaptureFormScreenshots(outputConfig, site)) {
                         await captureFormScreenshots(
                             page,
@@ -489,10 +557,12 @@ async function crawlWebsite({
                 }
             }
 
-            pageCount++;
+            if (!existingFolderName) {
+                pageCount++;
+            }
 
             console.log(
-                `${site.name}: Page ${pageCount} saved successfully.`
+                `${site.name}: Page ${savedFolderName !== "__workflow__" ? savedFolderName : assignedPageNumber} saved successfully.`
             );
 
             pageCount = await crawlDataDetailSidebarStates({
@@ -508,8 +578,6 @@ async function crawlWebsite({
                     siteHooks.supportsDataDetailSidebar
             });
 
-            // Tabs, accordions and modals for every site except those in
-            // crawler.interactions.excludeSites (admin has its own custom logic).
             let interactionLinks = [];
             if (!siteHooks.skipInteractiveCrawl?.({
                 site,
@@ -534,8 +602,20 @@ async function crawlWebsite({
                 interactionLinks = interactions.links;
             }
 
-            // Find links for the next crawling cycle.
-            const links = [...(pageData.links || []), ...interactionLinks];
+            incrementalContext?.onPageCrawled?.({
+                requestedUrl: currentUrl,
+                finalUrl,
+                folderName: savedFolderName,
+                nextPageNumber: getNextAvailablePageNumber(),
+                contentHash,
+                etag,
+                lastModified
+            });
+
+            const links = [
+                ...(pageData.allDiscoveredLinks || pageData.links || []),
+                ...interactionLinks
+            ];
             const menuLinks = new Set(
                 (pageData.navigation || [])
                     .flatMap(navigation => navigation.links || [])
@@ -548,12 +628,10 @@ async function crawlWebsite({
             );
 
             for (const link of links) {
-                // Ignore logout links.
                 if (isLogoutLink(link)) {
                     continue;
                 }
 
-                // Normalize and validate the link.
                 const normalizedLink = normalizeUrl(
                     link.href,
                     site,
@@ -589,12 +667,14 @@ async function crawlWebsite({
                     });
                 }
 
-                // Never add the login page to the crawl queue.
+                if (incrementalContext?.onlyMode) {
+                    continue;
+                }
+
                 if (loginUrl && normalizedLink === loginUrl) {
                     continue;
                 }
 
-                // Skip duplicate or already visited URLs.
                 if (
                     visitedUrls.has(normalizedLink) ||
                     queuedUrls.has(normalizedLink)
@@ -612,16 +692,20 @@ async function crawlWebsite({
                     continue;
                 }
 
-                // Add the new URL to the queue.
+                if (isIncrementalPlan) {
+                    if (
+                        incrementalContext?.managedSitemapUrls?.has(normalizedLink) ||
+                        incrementalContext?.state?.urls?.[normalizedLink]?.status === "ok"
+                    ) {
+                        continue;
+                    }
+                }
+
                 queue.push(normalizedLink);
                 queuedUrls.add(normalizedLink);
-
             }
 
             console.log(`New links in queue: ${queue.length}`);
-
- 
-
         } catch (error) {
             const message = error && error.message
                 ? error.message
@@ -634,21 +718,28 @@ async function crawlWebsite({
                     `${site.name}: Skipping download response for ` +
                     `${currentUrl}: ${message}`
                 );
-            } else if (currentUrl === startUrl) {
+            } else if (!isIncrementalPlan && currentUrl === startUrl) {
                 throw new Error(
                     `${site.name}: Failed to crawl required start page ` +
                     `${currentUrl}: ${message}`
                 );
             } else {
+                pageCount++;
                 console.warn(
-                    `${site.name}: Failed to crawl ${currentUrl}; ` +
+                    `${site.name}: Failed to crawl ${currentUrl} ` +
+                    `(reserved slot #${reservedNumberForAttempt}); ` +
                     `continuing with the next page: ${message}`
                 );
                 failedPages.push({ url: currentUrl, message });
+                incrementalContext?.onPageFailed?.({
+                    url: currentUrl,
+                    message,
+                    reservedPageNumber: reservedNumberForAttempt,
+                    nextPageNumber: getNextAvailablePageNumber()
+                });
             }
         }
 
-        // Wait before opening the next page.
         if (
             queue.length > 0 &&
             crawlerConfig.delayBetweenPages > 0

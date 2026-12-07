@@ -1,4 +1,3 @@
-
 const path = require("path");
 
 const config = require(path.resolve(__dirname, "../../config.json"));
@@ -31,8 +30,20 @@ function validateUrl(value, description) {
     return parsedUrl;
 }
 
+function resolveOptionalSitemapUrl(site) {
+    const raw = site.sitemapUrlEnv
+        ? (process.env[site.sitemapUrlEnv] || "").trim()
+        : "";
+    if (!raw) {
+        return null;
+    }
+    validateUrl(raw, `${site.name} sitemap URL`);
+    return raw;
+}
+
 function resolveWebsiteConfig(site) {
     const auth = site.auth || { enabled: false };
+    const sitemapUrl = resolveOptionalSitemapUrl(site);
 
     if (typeof auth.enabled !== "boolean") {
         throw new Error(`${site.name}: auth.enabled must be true or false.`);
@@ -40,7 +51,6 @@ function resolveWebsiteConfig(site) {
 
     if (auth.enabled) {
         const loginUrl = getEnvValue(site.loginUrlEnv, site.name);
-
         const username = getEnvValue(auth.usernameEnv, site.name);
         const password = getEnvValue(auth.passwordEnv, site.name);
 
@@ -65,6 +75,7 @@ function resolveWebsiteConfig(site) {
 
         return {
             ...site,
+            sitemapUrl,
             loginUrl,
             crawlStartUrl: null,
             parsedStartUrl: parsedLoginUrl,
@@ -77,7 +88,6 @@ function resolveWebsiteConfig(site) {
     }
 
     const crawlStartUrl = getEnvValue(site.startUrlEnv, site.name);
-
     const parsedStartUrl = validateUrl(
         crawlStartUrl,
         `${site.name} start URL`
@@ -85,6 +95,7 @@ function resolveWebsiteConfig(site) {
 
     return {
         ...site,
+        sitemapUrl,
         loginUrl: null,
         crawlStartUrl,
         parsedStartUrl,

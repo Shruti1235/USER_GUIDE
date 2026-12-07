@@ -22,7 +22,6 @@ async function firstVisible(locator) {
 
 async function captureAwardsState(page, site, stateName, options = {}) {
     const pageData = await extractPageData(page, {
-        excludeSelectors: ["footer", "[role='contentinfo']"],
         ...options
     });
     pageData.captureLabel = `awards-${stateName}`;
@@ -32,11 +31,15 @@ async function captureAwardsState(page, site, stateName, options = {}) {
         throw new Error("Public awards workflow output configuration is missing.");
     }
 
+    const prefix = String(site.currentWorkflowPageNumber || 24).padStart(3, "0");
+    const workflowFolderName = `${prefix}-awards-workflow`;
+    site.lastWorkflowFolderName = workflowFolderName;
+
     const stateFolder = path.join(
         output.outputRoot,
         "public",
         "pages",
-        "023-awards-workflow",
+        workflowFolderName,
         stateName
     );
     fs.mkdirSync(stateFolder, { recursive: true });
@@ -79,14 +82,20 @@ async function runAwardsWorkflow({ page, site, pageUrl }) {
     try {
         url = new URL(pageUrl);
     } catch {
-        return;
+        return false;
     }
 
+    const allowedHosts = new Set([
+        "www.nlproducts.net",
+        "www.govcon360.ai",
+        site?.parsedStartUrl?.hostname?.toLowerCase()
+    ].filter(Boolean));
+
     if (
-        url.hostname.toLowerCase() !== "www.nlproducts.net" ||
+        !allowedHosts.has(url.hostname.toLowerCase()) ||
         !AWARDS_PATH.test(url.pathname)
     ) {
-        return;
+        return false;
     }
 
     console.log("Running public Awards workflow.");
@@ -96,9 +105,10 @@ async function runAwardsWorkflow({ page, site, pageUrl }) {
         page.locator(DEPARTMENT_OF_DEFENSE_INFO)
     );
     if (!disclaimerIcon) {
-        throw new Error(
-            "Public awards workflow could not find the Department Of Defense disclaimer icon."
+        console.warn(
+            "Public awards workflow: Department Of Defense disclaimer icon not visible; keeping base awards state only."
         );
+        return true;
     }
 
     await disclaimerIcon.click();
@@ -116,6 +126,8 @@ async function runAwardsWorkflow({ page, site, pageUrl }) {
     await captureAwardsState(page, site, "awards-disclaimer", {
         topmostLayerOnly: true
     });
+
+    return true;
 }
 
 module.exports = {

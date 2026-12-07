@@ -1,4 +1,3 @@
-
 const path = require("path");
 const {
     loadConfig,
@@ -9,8 +8,12 @@ const { createBrowser } = require("../../common/browserManager");
 const { crawlWebsite } = require("../../common/crawlerEngine");
 const { createNavigationTracker } = require("../../navigationTracker");
 const { publicCrawlHooks } = require("./crawlHooks");
+const {
+    initSiteStateContext,
+    runWithSitemapSupport
+} = require("../../sitemap/siteSitemapRunner");
 
-async function runPublicCrawler() {
+async function runPublicCrawler(cliOptions = {}) {
     const config = loadConfig();
 
     const publicSite = config.websites.find(
@@ -35,6 +38,13 @@ async function runPublicCrawler() {
         site
     );
 
+    const { releaseLock } = initSiteStateContext(
+        site,
+        config.crawler,
+        config.output,
+        cliOptions
+    );
+
     let browser;
 
     try {
@@ -51,14 +61,22 @@ async function runPublicCrawler() {
 
         browser = browserData.browser;
 
-        await crawlWebsite({
+        await runWithSitemapSupport({
             page: browserData.page,
             site,
             crawlerConfig: config.crawler,
             outputConfig: config.output,
-            siteHooks: publicCrawlHooks
+            siteHooks: publicCrawlHooks,
+            cliOptions,
+            runDefaultCrawl: (incrementalContext) => crawlWebsite({
+                page: browserData.page,
+                site,
+                crawlerConfig: config.crawler,
+                outputConfig: config.output,
+                siteHooks: publicCrawlHooks,
+                incrementalContext
+            })
         });
-
     } finally {
         try {
             if (browser) {
@@ -66,7 +84,13 @@ async function runPublicCrawler() {
                 console.log("Public browser closed.");
             }
         } finally {
-            site.navigationTracker?.finalize();
+            try {
+                if (!site.skipDefaultNavigationFinalize) {
+                    site.navigationTracker?.finalize();
+                }
+            } finally {
+                releaseLock();
+            }
         }
     }
 }

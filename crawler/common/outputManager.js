@@ -1,6 +1,6 @@
-
 const fs = require("fs");
 const path = require("path");
+const { isSafeFolderName } = require("../sitemap/crawlState");
 
 function slugify(text) {
     return String(text || "untitled")
@@ -73,14 +73,21 @@ function createPageFolder(
     siteId,
     pageNumber,
     pageTitle,
-    outputFolder
+    outputFolder,
+    existingFolderName = null
 ) {
-    const rawPageSlug = slugify(pageTitle);
-    const pageSlug = siteId === "public"
-        ? rawPageSlug.replace(/-govcon-360-public-site-liferay$/i, "")
-        : rawPageSlug;
     const outputDirectory = path.join(outputRoot, siteId, outputFolder);
-    const folderName = `${String(pageNumber).padStart(3, "0")}-${pageSlug}`;
+    let folderName = isSafeFolderName(existingFolderName)
+        ? existingFolderName
+        : null;
+
+    if (!folderName) {
+        const rawPageSlug = slugify(pageTitle);
+        const pageSlug = siteId === "public"
+            ? rawPageSlug.replace(/-govcon-360-public-site-liferay$/i, "")
+            : rawPageSlug;
+        folderName = `${String(pageNumber).padStart(3, "0")}-${pageSlug}`;
+    }
 
     const pageFolder = path.join(
         outputDirectory,
@@ -148,6 +155,7 @@ function savePageOutput({
     pageNumber,
     pageData,
     folderName,
+    existingFolderName = null,
     saveJson = true,
     outputFolder = "pages",
     screenshotsEnabled = true,
@@ -170,7 +178,8 @@ function savePageOutput({
         siteId,
         pageNumber,
         pageTitle,
-        outputFolder
+        outputFolder,
+        existingFolderName
     );
 
     const outputPaths = {

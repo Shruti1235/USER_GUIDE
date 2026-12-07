@@ -1,4 +1,3 @@
-
 const {
     loadConfig,
     resolveWebsiteConfig
@@ -16,6 +15,10 @@ const {
     ADMIN_CHROME_SELECTORS,
     closeAdminProductMenuIfOpen
 } = require("./adminChrome");
+const {
+    initSiteStateContext,
+    runWithSitemapSupport
+} = require("../../sitemap/siteSitemapRunner");
 
 const ADMIN_REQUEST_PAGES = [
     ["/affiliate-requests", "affiliate-requests"],
@@ -24,8 +27,6 @@ const ADMIN_REQUEST_PAGES = [
     ["/contact-request", "contact-request"],
     ["/user-feedback-requests", "user-feedback-requests"]
 ];
-
-let adminOutputPageNumber = 1;
 
 function getAdminOutputLabel(label) {
     const parentLabels = [
@@ -63,6 +64,9 @@ async function saveAdminState(
     pageData.captureLabel = getAdminOutputLabel(label);
     pageData.pageInfo.url = page.url();
 
+    const pageNumber = site.adminOutputPageNumber || 1;
+    site.adminOutputPageNumber = pageNumber + 1;
+
     const outputRoot = path.resolve(
         process.cwd(),
         outputConfig.folder || "output"
@@ -70,7 +74,7 @@ async function saveAdminState(
     const outputPaths = savePageOutput({
         outputRoot,
         siteId: site.id,
-        pageNumber: adminOutputPageNumber++,
+        pageNumber,
         pageData,
         folderName,
         screenshotsEnabled: outputConfig.saveScreenshots,
@@ -814,7 +818,8 @@ async function crawlVisibleModals(page, site, crawlerConfig, outputConfig, label
 }
 
 async function crawlAdminWorkflows(page, site, crawlerConfig, outputConfig) {
-    const base = "https://platform.nlproducts.net";
+    const base = new URL(site.loginUrl || site.parsedStartUrl.origin).origin;
+    site.adminOutputPageNumber = 1;
 
     await crawlAdminUrl(page, site, crawlerConfig, outputConfig, base + "/accounts-home", "accounts-home");
     await clickIfPresent(page, [
@@ -1051,7 +1056,7 @@ async function crawlAdminWorkflows(page, site, crawlerConfig, outputConfig) {
     }
 }
 
-async function runAdminCrawler() {
+async function runAdminCrawler(cliOptions = {}) {
     const config = loadConfig();
 
     const adminSite = config.websites.find(
@@ -1063,10 +1068,18 @@ async function runAdminCrawler() {
     }
 
     const site = resolveWebsiteConfig(adminSite);
+    site.adminOutputPageNumber = 1;
     site.navigationTracker = createNavigationTracker(
         site.id,
         config.output.folder,
         site
+    );
+
+    const { releaseLock } = initSiteStateContext(
+        site,
+        config.crawler,
+        config.output,
+        cliOptions
     );
 
     let browser;
@@ -1086,17 +1099,26 @@ async function runAdminCrawler() {
             browserData.page,
             site,
             config.crawler,
-            config.output
+            config.output,
+            cliOptions
         );
 
-        // Admin pages are processed in this explicit sequence; do not run the
-        // generic link-queue crawler, which would revisit navigation links.
-        await crawlAdminWorkflows(
-            browserData.page,
+        // Step 2: Run sitemap snapshot/diff if configured, while preserving
+        // Admin's deterministic workflow execution order.
+        await runWithSitemapSupport({
+            page: browserData.page,
             site,
-            config.crawler,
-            config.output
-        );
+            crawlerConfig: config.crawler,
+            outputConfig: config.output,
+            cliOptions,
+            workflowDriven: true,
+            runDefaultCrawl: () => crawlAdminWorkflows(
+                browserData.page,
+                site,
+                config.crawler,
+                config.output
+            )
+        });
 
     } finally {
         try {
@@ -1105,7 +1127,13 @@ async function runAdminCrawler() {
                 console.log("Admin browser closed.");
             }
         } finally {
-            site.navigationTracker?.finalize();
+            try {
+                if (!site.skipDefaultNavigationFinalize) {
+                    site.navigationTracker?.finalize();
+                }
+            } finally {
+                releaseLock();
+            }
         }
     }
 }

@@ -1,5 +1,8 @@
+<<<<<<< HEAD
 
 const path = require("path");
+=======
+>>>>>>> b454b7cf685dc6f58144e59307d4787fce1e878b
 const {
     loadConfig,
     resolveWebsiteConfig
@@ -11,6 +14,7 @@ const { crawlWebsite } = require("../../common/crawlerEngine");
 const { createNavigationTracker } = require("../../navigationTracker");
 const { clientCrawlHooks } = require("./crawlHooks");
 const {
+<<<<<<< HEAD
     organizeClientWorkflowOutput,
     startClientWorkflowOutputOrganizer
 } = require("./workflowOutput");
@@ -35,8 +39,13 @@ function installClientNavigationRetry(page) {
         }
     };
 }
+=======
+    initSiteStateContext,
+    runWithSitemapSupport
+} = require("../../sitemap/siteSitemapRunner");
+>>>>>>> b454b7cf685dc6f58144e59307d4787fce1e878b
 
-async function runClientCrawler() {
+async function runClientCrawler(cliOptions = {}) {
     const config = loadConfig();
 
     const clientSite = config.websites.find(
@@ -54,6 +63,13 @@ async function runClientCrawler() {
         site
     );
 
+    const { releaseLock } = initSiteStateContext(
+        site,
+        config.crawler,
+        config.output,
+        cliOptions
+    );
+
     let browser;
     let stopOutputOrganizer;
 
@@ -67,15 +83,16 @@ async function runClientCrawler() {
 
         browser = browserData.browser;
 
-        // Step 1: Capture Client login page and log in
         await loginClient(
             browserData.page,
             site,
             config.crawler,
-            config.output
+            config.output,
+            cliOptions
         );
         installClientNavigationRetry(browserData.page);
 
+<<<<<<< HEAD
         // Step 2: Crawl from the detected post-login URL
         const outputRoot = path.resolve(
             process.cwd(),
@@ -91,13 +108,24 @@ async function runClientCrawler() {
         });
 
         await crawlWebsite({
+=======
+        await runWithSitemapSupport({
+>>>>>>> b454b7cf685dc6f58144e59307d4787fce1e878b
             page: browserData.page,
             site,
             crawlerConfig: config.crawler,
             outputConfig: config.output,
-            siteHooks: clientCrawlHooks
+            siteHooks: clientCrawlHooks,
+            cliOptions,
+            runDefaultCrawl: (incrementalContext) => crawlWebsite({
+                page: browserData.page,
+                site,
+                crawlerConfig: config.crawler,
+                outputConfig: config.output,
+                siteHooks: clientCrawlHooks,
+                incrementalContext
+            })
         });
-
     } finally {
         try {
             if (browser) {
@@ -106,6 +134,7 @@ async function runClientCrawler() {
             }
         } finally {
             try {
+<<<<<<< HEAD
                 stopOutputOrganizer?.();
                 organizeClientWorkflowOutput({
                     outputRoot: path.resolve(process.cwd(), config.output.folder || "output"),
@@ -116,6 +145,13 @@ async function runClientCrawler() {
                 console.warn(`Client workflow output organization failed: ${error.message}`);
             } finally {
                 site.navigationTracker?.finalize();
+=======
+                if (!site.skipDefaultNavigationFinalize) {
+                    site.navigationTracker?.finalize();
+                }
+            } finally {
+                releaseLock();
+>>>>>>> b454b7cf685dc6f58144e59307d4787fce1e878b
             }
         }
     }
