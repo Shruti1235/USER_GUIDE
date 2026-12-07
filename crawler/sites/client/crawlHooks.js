@@ -1,4 +1,24 @@
-const { getDataDetailEndpoint } = require("../../common/urlManager");
+const { isClientAwardsPage, runClientAwardsWorkflow } = require("./awardsWorkflow");
+const {
+    isClientLeadWorkspacePage,
+    runClientLeadWorkspaceWorkflow
+} = require("./leadWorkspaceWorkflow");
+const {
+    isClientFindNurturePage,
+    runClientFindNurtureWorkflow
+} = require("./findNurtureWorkflow");
+const {
+    getClientLeadListingPage,
+    runClientLeadListingWorkflow
+} = require("./leadListingsWorkflow");
+const {
+    isClientPartnerFinderPage,
+    runClientPartnerFinderWorkflow
+} = require("./partnerFinderWorkflow");
+const {
+    isClientMyPartnersPage,
+    runClientMyPartnersWorkflow
+} = require("./myPartnersWorkflow");
 
 const CLIENT_FILTER_PAGE_PATHS = new Set([
     "/find-and-nurture",
@@ -18,8 +38,24 @@ function supportsDataDetailSidebar(pageUrl) {
     } catch {
         return false;
     }
-    return parsedUrl.hostname === "asponte-stg.nlproducts.net" &&
-        getDataDetailEndpoint(parsedUrl.href) !== null;
+    return getClientDataDetailEndpoint(parsedUrl.href) !== null;
+}
+
+function supportsClientDataDetailSidebar(pageUrl, { site } = {}) {
+    const leadListing = getClientLeadListingPage(pageUrl);
+    if ((isClientAwardsPage(pageUrl) && (
+        site?.clientAwardsWorkflowCaptured || site?.clientAwardsWorkflowCaptureFailed
+    )) || (isClientLeadWorkspacePage(pageUrl) && (
+        site?.clientLeadWorkspaceWorkflowCaptured || site?.clientLeadWorkspaceWorkflowCaptureFailed
+    )) || (isClientFindNurturePage(pageUrl) && (
+        site?.clientFindNurtureWorkflowCaptured || site?.clientFindNurtureWorkflowCaptureFailed
+    )) || (leadListing && (
+        site?.clientLeadListingWorkflowsCaptured?.has(leadListing.key) ||
+        site?.clientLeadListingWorkflowsCaptureFailed?.has(leadListing.key)
+    ))) {
+        return false;
+    }
+    return supportsDataDetailSidebar(pageUrl);
 }
 
 function getClientDataDetailEndpoint(pageUrl) {
@@ -28,12 +64,18 @@ function getClientDataDetailEndpoint(pageUrl) {
         if (url.hostname.toLowerCase() !== "asponte-stg.nlproducts.net") {
             return null;
         }
-        return getDataDetailEndpoint(url.href)?.toLowerCase() || null;
+        const segments = url.pathname.split("/").filter(Boolean);
+        if (segments.length !== 3 || !/^(data|data2)$/i.test(segments[0])) {
+            return null;
+        }
+        return `${segments[0]}/${segments[1]}`.toLowerCase();
     } catch {
         return null;
     }
 }
 
+<<<<<<< HEAD
+=======
 function isClientWageDeterminationDetail(pageUrl) {
     try {
         const url = new URL(pageUrl);
@@ -48,6 +90,7 @@ function isClientWageDeterminationDetail(pageUrl) {
     }
 }
 
+>>>>>>> b454b7cf685dc6f58144e59307d4787fce1e878b
 function isClientSavedFilterUrl(pageUrl) {
     try {
         const url = new URL(pageUrl);
@@ -56,6 +99,8 @@ function isClientSavedFilterUrl(pageUrl) {
             url.search.length > 0;
     } catch {
         return false;
+<<<<<<< HEAD
+=======
     }
 }
 
@@ -90,19 +135,70 @@ function shouldCrawlUrl(pageUrl, { site } = {}) {
     const endpoint = getClientDataDetailEndpoint(pageUrl);
     if (!endpoint || !site) {
         return true;
+>>>>>>> b454b7cf685dc6f58144e59307d4787fce1e878b
     }
+}
 
-    site.clientDataDetailEndpoints ||= new Set();
-    if (site.clientDataDetailEndpoints.has(endpoint)) {
+function isClientNotificationsQueryUrl(pageUrl) {
+    try {
+        const url = new URL(pageUrl);
+        return url.hostname.toLowerCase() === "asponte-stg.nlproducts.net" &&
+            url.pathname.replace(/\/+$/, "").toLowerCase() === "/notifications" &&
+            url.search.length > 0;
+    } catch {
+        return false;
+    }
+}
+
+function isClientDataRecordDetail(pageUrl) {
+    try {
+        const url = new URL(pageUrl);
+        if (url.hostname.toLowerCase() !== "asponte-stg.nlproducts.net") {
+            return false;
+        }
+        const segments = url.pathname.split("/").filter(Boolean);
+        // Allow /data/{record-type}/{record-id}; stop deeper variants such as
+        // /data/solicitation/{record-id}/{document-or-user-token}.
+        return segments.length >= 4 &&
+            /^(data|data2)$/i.test(segments[0]);
+    } catch {
+        return false;
+    }
+}
+
+function shouldCrawlUrl(pageUrl, { site } = {}) {
+    // Keep category pages and one-ID record URLs crawlable. Exclude only URLs
+    // that continue beneath that record ID, which can create repeated captures.
+    if (isClientDataRecordDetail(pageUrl)) {
         return false;
     }
 
-    site.clientDataDetailEndpoints.add(endpoint);
+    if (isClientNotificationsQueryUrl(pageUrl)) {
+        return false;
+    }
+
+    if (isClientSavedFilterUrl(pageUrl)) {
+        return false;
+    }
+
+    const endpoint = getClientDataDetailEndpoint(pageUrl);
+    if (endpoint && site) {
+        // Capture one representative detail record per resource type (for
+        // example, one solicitation, one award, and one vehicle), including
+        // its sidebar. Skip further IDs of a type after the first is queued.
+        site.clientDataDetailEndpoints ||= new Set();
+        if (site.clientDataDetailEndpoints.has(endpoint)) return false;
+        site.clientDataDetailEndpoints.add(endpoint);
+    }
     return true;
 }
 
 async function waitForClientFilterPageReady(page, pageUrl) {
-    if (!CLIENT_FILTER_PAGE_PATHS.has(new URL(pageUrl).pathname)) {
+    const pathname = new URL(pageUrl).pathname.replace(/\/+$/, "").toLowerCase();
+    // Lead listing pages use their own workflow readiness checks. This shared
+    // filter-container layout belongs to Find and Nurture only.
+    if (pathname !== "/find-and-nurture" ||
+        !CLIENT_FILTER_PAGE_PATHS.has(pathname)) {
         return;
     }
 
@@ -149,10 +245,13 @@ async function waitForClientFilterPageReady(page, pageUrl) {
 
 async function afterPageReady({ page, pageUrl, site }) {
     await waitForClientFilterPageReady(page, pageUrl);
+<<<<<<< HEAD
+=======
 
     if (isClientWageDeterminationDetail(pageUrl)) {
         site.clientWageDeterminationDetailSeen = true;
     }
+>>>>>>> b454b7cf685dc6f58144e59307d4787fce1e878b
     const endpoint = getClientDataDetailEndpoint(pageUrl);
     if (endpoint) {
         site.clientDataDetailEndpoints ||= new Set();
@@ -160,11 +259,77 @@ async function afterPageReady({ page, pageUrl, site }) {
     }
 }
 
+async function beforeExtract({ page, pageUrl, site }) {
+    await runClientAwardsWorkflow({ page, site, pageUrl });
+    await runClientLeadWorkspaceWorkflow({ page, site, pageUrl });
+    await runClientFindNurtureWorkflow({ page, site, pageUrl });
+    await runClientLeadListingWorkflow({ page, site, pageUrl });
+    await runClientPartnerFinderWorkflow({ page, site, pageUrl });
+    await runClientMyPartnersWorkflow({ page, site, pageUrl });
+}
+
+function skipPageCapture({ pageUrl, site }) {
+    const leadListing = getClientLeadListingPage(pageUrl);
+    const partnerFinder = isClientPartnerFinderPage(pageUrl);
+    const myPartners = isClientMyPartnersPage(pageUrl);
+    return (isClientAwardsPage(pageUrl) &&
+        (site?.clientAwardsWorkflowCaptured === true ||
+            site?.clientAwardsWorkflowCaptureFailed === true)) ||
+        (isClientLeadWorkspacePage(pageUrl) &&
+            (site?.clientLeadWorkspaceWorkflowCaptured === true ||
+                site?.clientLeadWorkspaceWorkflowCaptureFailed === true)) ||
+        (isClientFindNurturePage(pageUrl) &&
+            (site?.clientFindNurtureWorkflowCaptured === true ||
+            site?.clientFindNurtureWorkflowCaptureFailed === true)) ||
+        (leadListing && (
+            site?.clientLeadListingWorkflowsCaptured?.has(leadListing.key) === true ||
+            site?.clientLeadListingWorkflowsCaptureFailed?.has(leadListing.key) === true
+        )) ||
+        (partnerFinder && (
+            site?.clientPartnerFinderWorkflowCaptured === true ||
+            site?.clientPartnerFinderWorkflowCaptureFailed === true
+        )) ||
+        (myPartners && (
+            site?.clientMyPartnersWorkflowCaptured === true ||
+            site?.clientMyPartnersWorkflowCaptureFailed === true
+        ));
+}
+
+function skipInteractiveCrawl({ pageUrl, site }) {
+    const leadListing = getClientLeadListingPage(pageUrl);
+    const partnerFinder = isClientPartnerFinderPage(pageUrl);
+    const myPartners = isClientMyPartnersPage(pageUrl);
+    return (isClientAwardsPage(pageUrl) &&
+        (site?.clientAwardsWorkflowCaptured === true ||
+            site?.clientAwardsWorkflowCaptureFailed === true)) ||
+        (isClientLeadWorkspacePage(pageUrl) &&
+            (site?.clientLeadWorkspaceWorkflowCaptured === true ||
+                site?.clientLeadWorkspaceWorkflowCaptureFailed === true)) ||
+        (isClientFindNurturePage(pageUrl) &&
+            (site?.clientFindNurtureWorkflowCaptured === true ||
+            site?.clientFindNurtureWorkflowCaptureFailed === true)) ||
+        (leadListing && (
+            site?.clientLeadListingWorkflowsCaptured?.has(leadListing.key) === true ||
+            site?.clientLeadListingWorkflowsCaptureFailed?.has(leadListing.key) === true
+        )) ||
+        (partnerFinder && (
+            site?.clientPartnerFinderWorkflowCaptured === true ||
+            site?.clientPartnerFinderWorkflowCaptureFailed === true
+        )) ||
+        (myPartners && (
+            site?.clientMyPartnersWorkflowCaptured === true ||
+            site?.clientMyPartnersWorkflowCaptureFailed === true
+        ));
+}
+
 const clientCrawlHooks = {
     waitForDashboardData,
     shouldCrawlUrl,
-    supportsDataDetailSidebar,
-    afterPageReady
+    supportsDataDetailSidebar: supportsClientDataDetailSidebar,
+    afterPageReady,
+    beforeExtract,
+    skipPageCapture,
+    skipInteractiveCrawl
 };
 
 module.exports = {
